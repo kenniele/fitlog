@@ -186,7 +186,6 @@ func run(parent context.Context) error {
 	fsOAuth := server.NewFatSecretOAuth(fsOAuthClient, tokenStore, logger)
 
 	// Bot
-	allowlist := bot.NewAllowlist(cfg.TelegramAllowedUserIDs, logger)
 	whoopProvider := whoop.NewOAuthProvider(tokenStore, oauthCfg, logger)
 	whoopGate := providersync.NewGate()
 	whoopReports := providersync.SerializeWhoopReports(whoopGate, whoop.NewUseCase(whoopProvider, loc))
@@ -224,7 +223,7 @@ func run(parent context.Context) error {
 		Location:          loc,
 		Logger:            logger,
 	}
-	tb, err := bot.New(cfg.TelegramBotToken, allowlist, deps) //nolint:contextcheck // telebot HandlerFunc has no inheritable context.Context; handlers create their own.
+	tb, err := bot.New(cfg.TelegramBotToken, ownerID, deps) //nolint:contextcheck // telebot HandlerFunc has no inheritable context.Context; handlers create their own.
 	if err != nil {
 		return fmt.Errorf("bot: %w", err)
 	}

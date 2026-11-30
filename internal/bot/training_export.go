@@ -44,6 +44,9 @@ func (b *Bot) handleTrainingExport(c tele.Context) error {
 	}
 	// Keep the document within the bot upload limit; the web export remains available.
 	if len(content) > 49_000_000 {
+		if ownerID != b.ownerID {
+			return c.Send("Файл слишком большой для отправки через Telegram.")
+		}
 		return c.Send("Файл слишком большой для Telegram. Скачай экспорт в веб-разделе «Тренировки».")
 	}
 	mime := "text/csv"

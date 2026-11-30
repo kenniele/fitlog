@@ -101,9 +101,9 @@ func (b *Bot) registerTrainingHandlers() {
 	b.b.Handle(&tele.Btn{Unique: trainingCallbackImportNew}, b.handleTrainingImportNew, currentCard)
 	b.b.Handle(&tele.Btn{Unique: trainingCallbackHistory}, b.handleTrainingHistory, currentCard)
 	b.b.Handle(&tele.Btn{Unique: trainingCallbackExport}, b.handleTrainingExport, currentCard)
-	b.b.Handle(&tele.Btn{Unique: trainingCallbackPublish}, b.handleTrainingPublish, currentCard)
+	b.b.Handle(&tele.Btn{Unique: trainingCallbackPublish}, b.handleTrainingPublish, b.ownerOnly, currentCard)
 	b.b.Handle(&tele.Btn{Unique: trainingCallbackHistorySession}, b.handleTrainingHistorySession, currentCard)
-	b.b.Handle(&tele.Btn{Unique: trainingCallbackPublishChannel}, b.handleTrainingPublishChannel, currentCard)
+	b.b.Handle(&tele.Btn{Unique: trainingCallbackPublishChannel}, b.handleTrainingPublishChannel, b.ownerOnly, currentCard)
 	b.b.Handle(&tele.Btn{Unique: trainingCallbackEdit}, b.handleTrainingEdit, currentCard)
 	b.b.Handle(&tele.Btn{Unique: trainingCallbackReopen}, b.handleTrainingReopen, currentCard)
 	b.b.Handle(&tele.Btn{Unique: trainingCallbackEditBack}, b.handleTrainingEditBack, currentCard)
@@ -129,7 +129,7 @@ func (b *Bot) handleImportProgramCommand(c tele.Context) error {
 
 func (b *Bot) handleTrainingButton(c tele.Context) error {
 	if b.deps.Training == nil {
-		return c.Send("Тренировки пока не настроены.", b.menu)
+		return c.Send("Тренировки пока не настроены.", mainMenu(b.ownerID == c.Sender().ID))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -534,7 +534,7 @@ func (b *Bot) handleTrainingDocument(c tele.Context) error {
 	ownerID := c.Sender().ID
 	state, err := b.deps.Training.State(ctx, ownerID)
 	if err != nil || state.Mode != training.InputImportFile {
-		return c.Send("Чтобы загрузить программу, сначала нажми «Тренировка 🏋️» → «Импорт».", b.menu)
+		return c.Send("Чтобы загрузить программу, сначала нажми «Тренировка 🏋️» → «Импорт».", mainMenu(b.ownerID == c.Sender().ID))
 	}
 	document := c.Message().Document
 	filename := document.FileName
@@ -964,7 +964,7 @@ func (b *Bot) handleTrainingPublishChannel(c tele.Context) error {
 }
 
 func (b *Bot) updatePublishedTraining(session training.Session) (bool, error) {
-	if session.PublishedChatID == nil && session.PublishedMessageID == nil {
+	if session.OwnerID != b.ownerID || (session.PublishedChatID == nil && session.PublishedMessageID == nil) {
 		return false, nil
 	}
 	if session.PublishedChatID == nil || session.PublishedMessageID == nil {
@@ -1092,7 +1092,7 @@ func (b *Bot) handleTrainingConfirmDelete(c tele.Context) error {
 	if err != nil {
 		return b.showTrainingFailure(ctx, c, ownerID, err)
 	}
-	if session.PublishedChatID != nil || session.PublishedMessageID != nil {
+	if session.OwnerID == b.ownerID && (session.PublishedChatID != nil || session.PublishedMessageID != nil) {
 		if session.PublishedChatID == nil || session.PublishedMessageID == nil {
 			return b.showTrainingDeleteFallback(ctx, c, session, "У тренировки повреждена отметка о публикации.")
 		}
@@ -1288,7 +1288,7 @@ func (b *Bot) showFinishedTraining(ctx context.Context, c tele.Context, session 
 	}
 	markup := &tele.ReplyMarkup{}
 	rows := make([]tele.Row, 0, 4)
-	if len(b.deps.WorkoutChannelIDs) > 0 && session.PublishedMessageID == nil {
+	if session.OwnerID == b.ownerID && len(b.deps.WorkoutChannelIDs) > 0 && session.PublishedMessageID == nil {
 		rows = append(rows, markup.Row(markup.Data("📣 Опубликовать", trainingCallbackPublish, strconv.FormatInt(session.ID, 10))))
 	}
 	rows = append(rows, markup.Row(markup.Data("✏️ Исправить упражнение", trainingCallbackEdit, strconv.FormatInt(session.ID, 10))))
@@ -1314,7 +1314,7 @@ func (b *Bot) showTrainingDeleteConfirmation(
 	} else {
 		text.WriteString("Тренировка и все её подходы будут удалены из истории.")
 	}
-	if session.PublishedMessageID != nil {
+	if session.OwnerID == b.ownerID && session.PublishedMessageID != nil {
 		text.WriteString(" Бот также удалит публикацию из канала.")
 	}
 	text.WriteString("\n\n<b>Это действие нельзя отменить.</b>")
@@ -1714,7 +1714,7 @@ func (b *Bot) editTrainingCard(ctx context.Context, c tele.Context, ownerID int6
 	if err != nil {
 		return err
 	}
-	if messageID == 0 {
+	if messageID == 0 && chatID == state.ChatID {
 		messageID = state.MessageID
 	}
 	if chatID == 0 {

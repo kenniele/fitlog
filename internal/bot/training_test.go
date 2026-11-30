@@ -124,7 +124,7 @@ func TestUpdatePublishedTrainingEditsExistingChannelPost(t *testing.T) {
 			Sets: []training.WorkoutSet{{ID: 3, Position: 1, Reps: 8, WeightKG: &weight}},
 		}},
 	}
-	b := &Bot{b: telegram, deps: Deps{Location: time.UTC}}
+	b := &Bot{ownerID: 42, b: telegram, deps: Deps{Location: time.UTC}}
 
 	updated, err := b.updatePublishedTraining(session)
 

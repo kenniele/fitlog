@@ -22,6 +22,7 @@ const (
 	HealthButton    = "Здоровье🫀"
 	NutritionButton = "Питание 🥑"
 	ArticleButton   = "Статья 📖"
+	ProfileButton   = "Профиль 👤"
 	TrainingButton  = "Тренировка 🏋️"
 )
 
@@ -53,12 +54,12 @@ type Deps struct {
 // Bot is deliberately a thin delivery adapter. Fetching, transformation, and
 // formatting live in the provider-specific use cases.
 type Bot struct {
-	b    *tele.Bot
-	deps Deps
-	menu *tele.ReplyMarkup
+	b       *tele.Bot
+	deps    Deps
+	ownerID int64
 }
 
-func New(token string, allowlist *Allowlist, deps Deps) (*Bot, error) {
+func New(token string, ownerID int64, deps Deps) (*Bot, error) {
 	tb, err := tele.NewBot(tele.Settings{
 		Token: token,
 		// Whoop refresh tokens rotate. Serial processing prevents two reports
@@ -76,52 +77,66 @@ func New(token string, allowlist *Allowlist, deps Deps) (*Bot, error) {
 		return nil, fmt.Errorf("telebot init: %w", err)
 	}
 
-	menu := mainMenu()
-
-	bot := &Bot{b: tb, deps: deps, menu: menu}
+	bot := &Bot{b: tb, deps: deps, ownerID: ownerID}
 	tb.Use(recoverMiddleware(deps.Logger))
-	tb.Use(allowlist.Middleware())
+	tb.Use(privateChat)
 	bot.registerHandlers()
 
 	// SetCommands replaces Telegram's command menu with the supported explicit workflows.
 	if err := tb.SetCommands(botCommands()); err != nil {
 		deps.Logger.Warn("set telegram commands", "err", err)
 	}
+	if err := tb.SetCommands(ownerCommands(), tele.CommandScope{Type: tele.CommandScopeChat, ChatID: ownerID}); err != nil {
+		deps.Logger.Warn("set owner commands", "err", err)
+	}
 	return bot, nil
 }
 
-func mainMenu() *tele.ReplyMarkup {
+func mainMenu(owner bool) *tele.ReplyMarkup {
 	menu := &tele.ReplyMarkup{ResizeKeyboard: true, IsPersistent: true, Placeholder: "Выбери раздел"}
+	if !owner {
+		menu.Reply(menu.Row(menu.Text(TrainingButton), menu.Text(ProfileButton)))
+		return menu
+	}
 	menu.Reply(
 		menu.Row(menu.Text(HealthButton), menu.Text(NutritionButton)),
 		menu.Row(menu.Text(ArticleButton), menu.Text(TrainingButton)),
+		menu.Row(menu.Text(ProfileButton)),
 	)
 	return menu
 }
 
 func botCommands() []tele.Command {
 	return []tele.Command{
-		{Text: "health_summary", Description: "Саммари здоровья и питания за 30 дней"},
-		{Text: "nutrition_analysis", Description: "Анализ дефицита за последние 14 дней"},
-		{Text: "info", Description: "Здоровье и питание за выбранную дату"},
-		{Text: "connect_fatsecret", Description: "Подключить аккаунт FatSecret"},
+		{Text: "profile", Description: "Мой профиль и тренировки"},
 		{Text: "import_program", Description: "Импортировать тренировочную программу YAML"},
 	}
 }
 
+func ownerCommands() []tele.Command {
+	return append(botCommands(), []tele.Command{
+		{Text: "health_summary", Description: "Саммари здоровья и питания за 30 дней"},
+		{Text: "nutrition_analysis", Description: "Анализ дефицита за последние 14 дней"},
+		{Text: "info", Description: "Здоровье и питание за выбранную дату"},
+		{Text: "connect_fatsecret", Description: "Подключить аккаунт FatSecret"},
+	}...)
+}
+
 func (b *Bot) registerHandlers() {
-	b.b.Handle(HealthButton, b.handleHealth)
-	b.b.Handle(NutritionButton, b.handleNutrition)
-	b.b.Handle(ArticleButton, b.handleArticle)
+	b.b.Handle(HealthButton, b.handleHealth, b.ownerOnly)
+	b.b.Handle(NutritionButton, b.handleNutrition, b.ownerOnly)
+	b.b.Handle(ArticleButton, b.handleArticle, b.ownerOnly)
+	b.b.Handle("/start", b.handleMenu)
+	b.b.Handle(ProfileButton, b.handleProfile)
+	b.b.Handle("/profile", b.handleProfile)
 	b.b.Handle(TrainingButton, b.handleTrainingButton)
-	b.b.Handle("/health_summary", b.handleHealthSummary)
-	b.b.Handle("/nutrition_analysis", b.handleNutritionAnalysis)
-	b.b.Handle("/info", b.handleInfo)
-	b.b.Handle("/connect_fatsecret", b.sendFatSecretConnect)
+	b.b.Handle("/health_summary", b.handleHealthSummary, b.ownerOnly)
+	b.b.Handle("/nutrition_analysis", b.handleNutritionAnalysis, b.ownerOnly)
+	b.b.Handle("/info", b.handleInfo, b.ownerOnly)
+	b.b.Handle("/connect_fatsecret", b.sendFatSecretConnect, b.ownerOnly)
 	b.b.Handle("/import_program", b.handleImportProgramCommand)
 	b.registerTrainingHandlers()
-	// Unknown text, including Telegram's conventional /start, only opens the
-	// persistent menu and does not create another bot command.
+	// Free text may be input for an active workout.
 	b.b.Handle(tele.OnText, b.handleText)
 	b.b.Handle(tele.OnDocument, b.handleTrainingDocument)
 }
@@ -153,31 +168,43 @@ func (b *Bot) Start(ctx context.Context) {
 func (b *Bot) Stop() { b.b.Stop() }
 
 func (b *Bot) NotifyOAuthSuccess(_ context.Context, chatID int64) {
-	if _, err := b.b.Send(&tele.Chat{ID: chatID}, "✓ Whoop подключён. Нажми «Здоровье🫀».", b.menu); err != nil {
+	if chatID != b.ownerID {
+		return
+	}
+	if _, err := b.b.Send(&tele.Chat{ID: chatID}, "✓ Whoop подключён. Нажми «Здоровье🫀».", mainMenu(true)); err != nil {
 		b.deps.Logger.Warn("notify oauth success", "err", err)
 	}
 }
 
 func (b *Bot) NotifyOAuthFailure(_ context.Context, chatID int64, reason string) {
-	if _, err := b.b.Send(&tele.Chat{ID: chatID}, "✗ "+reason, b.menu); err != nil {
+	if chatID != b.ownerID {
+		return
+	}
+	if _, err := b.b.Send(&tele.Chat{ID: chatID}, "✗ "+reason, mainMenu(true)); err != nil {
 		b.deps.Logger.Warn("notify oauth failure", "err", err)
 	}
 }
 
 func (b *Bot) NotifyFatSecretOAuthSuccess(_ context.Context, chatID int64) {
-	if _, err := b.b.Send(&tele.Chat{ID: chatID}, "✓ FatSecret подключён. Нажми «Питание 🥑».", b.menu); err != nil {
+	if chatID != b.ownerID {
+		return
+	}
+	if _, err := b.b.Send(&tele.Chat{ID: chatID}, "✓ FatSecret подключён. Нажми «Питание 🥑».", mainMenu(true)); err != nil {
 		b.deps.Logger.Warn("notify fatsecret oauth success", "err", err)
 	}
 }
 
 func (b *Bot) NotifyFatSecretOAuthFailure(_ context.Context, chatID int64, reason string) {
-	if _, err := b.b.Send(&tele.Chat{ID: chatID}, "✗ "+reason, b.menu); err != nil {
+	if chatID != b.ownerID {
+		return
+	}
+	if _, err := b.b.Send(&tele.Chat{ID: chatID}, "✗ "+reason, mainMenu(true)); err != nil {
 		b.deps.Logger.Warn("notify fatsecret oauth failure", "err", err)
 	}
 }
 
 func (b *Bot) handleMenu(c tele.Context) error {
-	return c.Send("Выбери раздел:", b.menu)
+	return c.Send("Выбери раздел:", mainMenu(b.ownerID == c.Sender().ID))
 }
 
 func (b *Bot) handleArticle(c tele.Context) error {
@@ -197,7 +224,7 @@ func (b *Bot) handleArticle(c tele.Context) error {
 		}
 	}
 	link := b.deps.PublicBaseURL + "/articles/" + article.ID
-	return c.Send("📖 "+article.Title+"\n"+link, b.menu)
+	return c.Send("📖 "+article.Title+"\n"+link, mainMenu(b.ownerID == c.Sender().ID))
 }
 
 func (b *Bot) handleHealth(c tele.Context) error {
@@ -385,7 +412,7 @@ func (b *Bot) reply(c tele.Context, report string) error {
 	for i, chunk := range reportfmt.Split(report) {
 		options := &tele.SendOptions{ParseMode: tele.ModeMarkdownV2, DisableWebPagePreview: true}
 		if i == 0 {
-			if err := c.Send(chunk, options, b.menu); err != nil {
+			if err := c.Send(chunk, options, mainMenu(true)); err != nil {
 				return err
 			}
 			continue

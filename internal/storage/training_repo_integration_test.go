@@ -574,3 +574,56 @@ workouts:
 	require.InDelta(t, 55, *set.PlannedWeightKG, 0.001)
 	require.InDelta(t, 55, *set.ActualWeightKG, 0.001)
 }
+
+func TestTwoWorkoutUsers(t *testing.T) {
+	dsn := os.Getenv("TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	ctx := context.Background()
+	pool, err := NewPool(ctx, dsn)
+	require.NoError(t, err)
+	defer pool.Close()
+	owners := []int64{991020001, 991020002}
+	cleanup := func() {
+		for _, query := range []string{
+			"DELETE FROM training_sessions WHERE owner_id = ANY($1)",
+			"DELETE FROM training_programs WHERE owner_id = ANY($1)",
+			"DELETE FROM training_exercises WHERE owner_id = ANY($1)",
+		} {
+			_, err := pool.Exec(ctx, query, owners)
+			require.NoError(t, err)
+		}
+	}
+	cleanup()
+	defer cleanup()
+	repo := NewTrainingRepo(pool)
+	now := time.Now()
+	var sessions []training.Session
+	for _, owner := range owners {
+		require.NoError(t, repo.ReplacePrograms(ctx, owner, []training.ProgramInput{{Name: "План", Exercises: []string{"Тяга"}}}))
+		programs, err := repo.ListPrograms(ctx, owner)
+		require.NoError(t, err)
+		require.Len(t, programs, 1)
+		session, err := repo.StartSession(ctx, owner, programs[0].ID, now)
+		require.NoError(t, err)
+		sessions = append(sessions, session)
+	}
+	for i, owner := range owners {
+		weight := float64(40 + 10*i)
+		_, err := repo.AddSet(ctx, owner, training.SetInput{Reps: 10, WeightKG: &weight})
+		require.NoError(t, err)
+		_, err = repo.FinishCurrentExercise(ctx, owner, now.Add(time.Minute))
+		require.NoError(t, err)
+		foreignID := sessions[1-i].ID
+		_, err = repo.Session(ctx, owner, foreignID)
+		require.ErrorIs(t, err, training.ErrNotFound)
+		require.ErrorIs(t, repo.DeleteSession(ctx, owner, foreignID), training.ErrNotFound)
+		items, total, err := repo.RecentSessions(ctx, owner, 5, 0)
+		require.NoError(t, err)
+		require.Equal(t, 1, total)
+		require.Len(t, items, 1)
+		require.Equal(t, sessions[i].ID, items[0].ID)
+		require.Equal(t, weight, *items[0].Exercises[0].Sets[0].WeightKG)
+	}
+}

@@ -1,6 +1,6 @@
 # fitlog
 
-Personal Telegram assistant that pulls fitness data from **Whoop**, nutrition data from **FatSecret**, logs strength workouts, and publishes a random Markdown article from an **Obsidian** folder. The normal UI is a persistent four-button keyboard; slash commands provide a dated health report and a 30-day summary. Access to the bot is restricted by Telegram ID. The server refreshes provider-backed dashboard data at startup and then on a configurable interval.
+Personal Telegram assistant that pulls fitness data from **Whoop**, nutrition data from **FatSecret**, logs strength workouts, and publishes a random Markdown article from an **Obsidian** folder. Anyone can keep a personal workout journal in a private chat. Health reports, nutrition and channel publishing are restricted to the owner’s Telegram ID. The server refreshes provider-backed dashboard data at startup and then on a configurable interval.
 
 ## Stack
 
@@ -23,7 +23,7 @@ make migrate-up
 make run
 ```
 
-In Telegram, send any text to reveal the keyboard. Press **Здоровье🫀** or **Питание 🥑**; when the provider is not connected yet, the bot responds with an OAuth authorization button. Both providers' delegated tokens are encrypted in PostgreSQL.
+In Telegram, send `/start` to reveal your keyboard. From the owner account, press **Здоровье🫀** or **Питание 🥑**; when the provider is not connected yet, the bot responds with an OAuth authorization button. Both providers' delegated tokens are encrypted in PostgreSQL.
 
 ## MCP for ChatGPT / ChatGPT Work
 
@@ -160,7 +160,7 @@ limitations.
 | `FATSECRET_ACCESS_TOKEN/SECRET`| no       | Legacy fallback; leave blank to connect through Telegram            |
 | `NUTRITION_ESTIMATED_TDEE`     | no       | Maintenance kcal/day used by the deficit report and post-InBody body-fat estimate |
 | `TELEGRAM_BOT_TOKEN`           | yes      | From @BotFather                                                      |
-| `TELEGRAM_ALLOWED_USER_IDS`    | yes      | Comma-separated int64 Telegram user IDs                              |
+| `TELEGRAM_ALLOWED_USER_IDS`    | yes      | Legacy Telegram ID list; first ID is the default owner                              |
 | `TELEGRAM_WORKOUT_CHANNEL_IDS` | no       | Comma-separated publish-channel IDs; bot needs permission to post    |
 | `TELEGRAM_WORKOUT_CHANNEL_ID`  | no       | Legacy single channel ID; combined with the plural setting           |
 | `FITLOG_DASHBOARD_TOKEN`       | no       | Long random secret; enables authenticated Control Center API         |
@@ -175,6 +175,12 @@ limitations.
 | `PUBLIC_BASE_URL`              | no       | Public origin for article links; falls back to Whoop redirect origin |
 
 ## Telegram UI
+
+In a private chat, anyone can import a program, log workouts, view their own history
+and export it. **Профиль 👤** (or `/profile`) shows the Telegram name, finished
+workout count and latest workout. New users start with an empty history.
+Health, nutrition, provider connections, articles and channel publishing are
+available only to the configured dashboard owner. Group chats are ignored.
 
 | Action | Result |
 | ------ | ------ |
