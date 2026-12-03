@@ -143,10 +143,10 @@ func (r *PostgresRepository) Overview(ctx context.Context, ownerID int64, dateRa
 			Rule:        "последовательные календарные дни выбранного периода с завершённой тренировкой",
 		})
 	}
-	if overview.Today.RecoveryScore == nil && overview.Today.SleepSeconds == nil && overview.Today.CaloriesKcal == nil && overview.Today.WeightKG == nil && overview.Today.WorkoutCount == 0 {
+	if overview.Today.RecoveryScore == nil && overview.Today.RestingHeartRateBPM == nil && overview.Today.RespiratoryRate == nil && overview.Today.SleepSeconds == nil && overview.Today.CaloriesKcal == nil && overview.Today.WeightKG == nil && overview.Today.WorkoutCount == 0 {
 		overview.Highlights = append(overview.Highlights, Highlight{
 			ID: "today-missing", Type: "neutral", Title: "Сегодня пока нет данных", Date: todayKey,
-			Description: "Recovery, сон, питание, вес и тренировки за сегодня ещё не записаны",
+			Description: "Показатели восстановления, сон, питание, вес и тренировки за сегодня ещё не записаны",
 			Rule:        "все основные сегодняшние показатели отсутствуют",
 		})
 	}
@@ -218,8 +218,8 @@ func (r *PostgresRepository) loadDailyWindow(ctx context.Context, ownerID int64,
 			SELECT generate_series($2::date,$3::date,'1 day'::interval)::date AS day
 		)
 		SELECT to_char(days.day,'YYYY-MM-DD'),
-			recovery.recovery_score, recovery.hrv_ms, recovery.resting_heart_rate_bpm,
-			recovery.respiratory_rate, recovery.spo2_percent, recovery.skin_temperature_c, recovery.daily_strain,
+			recovery.recovery_score, recovery.hrv_ms, COALESCE(recovery.resting_heart_rate_bpm,apple.resting_heart_rate_bpm),
+			COALESCE(recovery.respiratory_rate,apple.respiratory_rate), recovery.spo2_percent, recovery.skin_temperature_c, recovery.daily_strain,
 			sleep.actual_sleep_seconds, sleep.time_in_bed_seconds, sleep.sleep_performance_percent,
 			sleep.efficiency_percent, sleep.consistency_percent, sleep.sleep_debt_seconds, sleep.disturbances,
 			sleep.rem_seconds, sleep.deep_seconds, sleep.light_seconds, sleep.awake_seconds,
@@ -241,8 +241,11 @@ func (r *PostgresRepository) loadDailyWindow(ctx context.Context, ownerID int64,
 				resting_heart_rate_bpm::double precision,respiratory_rate::double precision,
 				spo2_percent::double precision,skin_temperature_c::double precision,daily_strain::double precision
 			FROM recovery_entries WHERE owner_id=$1 AND entry_date=days.day
+				AND (source<>'apple_health' OR external_id IS DISTINCT FROM 'sync:apple-health:' || to_char(days.day,'YYYY-MM-DD'))
 			ORDER BY updated_at DESC,id DESC LIMIT 1
 		) recovery ON true
+		LEFT JOIN recovery_entries apple ON apple.owner_id=$1 AND apple.entry_date=days.day
+			AND apple.source='apple_health' AND apple.external_id='sync:apple-health:' || to_char(days.day,'YYYY-MM-DD')
 		LEFT JOIN LATERAL (
 			SELECT sum(actual_sleep_seconds)::bigint AS actual_sleep_seconds,
 				sum(time_in_bed_seconds)::bigint AS time_in_bed_seconds,

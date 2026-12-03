@@ -289,7 +289,10 @@ func (r *PostgresRepository) Sources(ctx context.Context, ownerID int64) ([]Sour
 		FROM known
 		LEFT JOIN last_updates ON last_updates.source = known.source
 		LEFT JOIN provider_sync ON provider_sync.source = known.source
-		ORDER BY known.source`, ownerID)
+		UNION ALL
+		SELECT 'apple_health','Apple Health',last_synced_at,(sync_hash IS NOT NULL)
+		FROM apple_health_connections WHERE owner_id=$1 AND (sync_hash IS NOT NULL OR last_synced_at IS NOT NULL)
+		ORDER BY 1`, ownerID)
 	if err != nil {
 		return nil, fmt.Errorf("list sources: %w", err)
 	}
@@ -302,10 +305,21 @@ func (r *PostgresRepository) Sources(ctx context.Context, ownerID int64) ([]Sour
 			return nil, fmt.Errorf("scan source: %w", err)
 		}
 		status.Connected = false
-		if hasProviderSync {
+		switch {
+		case status.Source == "apple_health":
+			switch {
+			case !hasProviderSync:
+				status.Status = "disconnected"
+			case status.LastSyncedAt == nil:
+				status.Status = "awaiting_sync"
+			default:
+				status.Connected = true
+				status.Status = "provider_sync"
+			}
+		case hasProviderSync:
 			status.Status = "provider_sync"
 			status.Detail = "Provider API data has been synchronized"
-		} else {
+		default:
 			status.Status = "file_import_only"
 			status.Detail = "File import only; bot OAuth does not sync dashboard"
 		}
@@ -460,6 +474,7 @@ func (r *PostgresRepository) DeleteAll(ctx context.Context, ownerID int64) error
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	statements := []string{
+		`DELETE FROM apple_health_connections WHERE owner_id=$1`,
 		`DELETE FROM data_imports WHERE owner_id=$1`,
 		`DELETE FROM dashboard_settings WHERE owner_id=$1`, `DELETE FROM body_measurements WHERE owner_id=$1`,
 		`DELETE FROM nutrition_days WHERE owner_id=$1`, `DELETE FROM sleep_entries WHERE owner_id=$1`,

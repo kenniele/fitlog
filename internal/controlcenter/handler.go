@@ -54,6 +54,8 @@ func (h *apiHandler) routes() http.Handler {
 	router.Delete("/auth/session", h.deleteSession)
 	router.With(h.requireWidgetToken, h.useUserLocation).Get("/widget", h.compact)
 
+	h.registerAppleHealth(router)
+
 	router.Group(func(protected chi.Router) {
 		protected.Use(h.requireSession)
 		protected.Use(h.useUserLocation)
@@ -81,6 +83,7 @@ func (h *apiHandler) routes() http.Handler {
 		protected.Post("/imports/preview", h.previewImport)
 		protected.Post("/imports/execute", h.executeImport)
 
+		protected.Post("/settings/apple-health/link", h.appleHealthLink)
 		protected.Get("/settings", h.getSettings)
 		protected.Put("/settings", h.putSettings)
 		protected.Delete("/settings/data", h.deleteAllData)

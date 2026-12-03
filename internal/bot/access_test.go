@@ -6,12 +6,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	tele "gopkg.in/telebot.v3"
 
+	"fitlog/internal/applehealth"
 	"fitlog/internal/training"
 )
 
@@ -35,12 +37,36 @@ func (profileHistory) RecentSessions(_ context.Context, ownerID int64, _, _ int)
 	return nil, 0, nil
 }
 
+type profileHealth struct{}
+
+func (profileHealth) IssueLink(_ context.Context, id int64) (string, error) {
+	return "/apple-health#setup-for-" + strconv.FormatInt(id, 10), nil
+}
+
+func (profileHealth) Profile(_ context.Context, id int64) (applehealth.Profile, error) {
+	if id == 43 {
+		return applehealth.Profile{}, nil
+	}
+	return applehealth.Profile{Status: applehealth.Status{Enabled: true}, Readings: []applehealth.Reading{{Metric: applehealth.RestingHeartRate, Value: 55, Date: "2026-11-29"}}}, nil
+}
+
 func TestPrivateBotRoutes(t *testing.T) {
 	var replies []string
+	var profileURLs []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var payload struct{ Text string }
+		var payload struct {
+			Text        string
+			ReplyMarkup string `json:"reply_markup"`
+		}
 		require.NoError(t, json.NewDecoder(r.Body).Decode(&payload))
 		replies = append(replies, payload.Text)
+		if payload.ReplyMarkup != "" {
+			var markup tele.ReplyMarkup
+			require.NoError(t, json.Unmarshal([]byte(payload.ReplyMarkup), &markup))
+			if len(markup.InlineKeyboard) > 0 {
+				profileURLs = append(profileURLs, markup.InlineKeyboard[0][0].URL)
+			}
+		}
 		if r.URL.Path == "/bottest/answerCallbackQuery" {
 			_, _ = io.WriteString(w, `{"ok":true,"result":true}`)
 			return
@@ -51,7 +77,7 @@ func TestPrivateBotRoutes(t *testing.T) {
 	defer server.Close()
 	tb, err := tele.NewBot(tele.Settings{Offline: true, Synchronous: true, Token: "test", URL: server.URL, Client: server.Client(), OnError: func(err error, _ tele.Context) { t.Error(err) }})
 	require.NoError(t, err)
-	b := &Bot{b: tb, ownerID: 42, deps: Deps{Location: time.UTC, Training: training.NewUseCase(profileHistory{})}}
+	b := &Bot{b: tb, ownerID: 42, deps: Deps{Location: time.UTC, Training: training.NewUseCase(profileHistory{}), AppleHealth: profileHealth{}, PublicBaseURL: "https://fitlog.example"}}
 	tb.Use(privateChat)
 	b.registerHandlers()
 	send := func(id int64, text string, chat *tele.Chat) {
@@ -79,6 +105,9 @@ func TestPrivateBotRoutes(t *testing.T) {
 	require.Contains(t, replies[0], "30.11.2026 · Тяга")
 	require.Contains(t, replies[1], "Завершено тренировок: 0")
 	require.NotContains(t, replies[1], "Тяга")
+	require.Contains(t, replies[0], "55 уд/мин")
+	require.NotContains(t, replies[1], "55 уд/мин")
+	require.Equal(t, []string{"https://fitlog.example/apple-health#setup-for-42", "https://fitlog.example/apple-health#setup-for-43"}, profileURLs)
 }
 
 func TestRoleMenus(t *testing.T) {

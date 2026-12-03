@@ -1,6 +1,6 @@
 # fitlog
 
-Personal Telegram assistant that pulls fitness data from **Whoop**, nutrition data from **FatSecret**, logs strength workouts, and publishes a random Markdown article from an **Obsidian** folder. Anyone can keep a personal workout journal in a private chat. Health reports, nutrition and channel publishing are restricted to the owner’s Telegram ID. The server refreshes provider-backed dashboard data at startup and then on a configurable interval.
+Personal Telegram assistant that pulls fitness data from **Whoop**, nutrition data from **FatSecret**, logs strength workouts, and publishes a random Markdown article from an **Obsidian** folder. Anyone can keep a personal workout journal and connect Apple Health in a private chat. WHOOP reports, nutrition and channel publishing are restricted to the owner’s Telegram ID. The server refreshes provider-backed dashboard data at startup and then on a configurable interval.
 
 ## Stack
 
@@ -172,14 +172,14 @@ limitations.
 | `TZ_LOCATION`                  | no       | Default `Europe/Moscow`. Used for "today"/"yesterday" boundaries.    |
 | `LOG_LEVEL`                    | no       | `debug` / `info` / `warn` / `error`. Default `info`.                 |
 | `OBSIDIAN_ARTICLES_PATH`       | no       | Folder containing publishable `.md` files; read recursively          |
-| `PUBLIC_BASE_URL`              | no       | Public origin for article links; falls back to Whoop redirect origin |
+| `PUBLIC_BASE_URL`              | no       | Public origin for Apple Health and article links; falls back to Whoop redirect origin |
 
 ## Telegram UI
 
 In a private chat, anyone can import a program, log workouts, view their own history
 and export it. **Профиль 👤** (or `/profile`) shows the Telegram name, finished
 workout count and latest workout. New users start with an empty history.
-Health, nutrition, provider connections, articles and channel publishing are
+WHOOP, FatSecret, articles and channel publishing are
 available only to the configured dashboard owner. Group chats are ignored.
 
 | Action | Result |
@@ -195,6 +195,12 @@ available only to the configured dashboard owner. Group chats are ignored.
 | `/import_program` | Import a versioned strength program from YAML text or a file |
 
 The provider modules expose the same application pipeline: `Fetch → Transform → Format`. Telegram handlers only select a request and deliver the formatted result.
+
+### Apple Health on iPhone
+
+Open **Профиль 👤 → Подключить Apple Health** in the private bot chat, or use **Настройки → Источники данных → Apple Health** in the owner dashboard. Confirm which data FitLog will store, then download the signed shortcut. In Shortcuts, paste the personal sync key, confirm the FitLog address and run the shortcut once to choose the Health permissions. For daily uploads, create a Time of Day personal automation with **Run Immediately** on the iPhone.
+
+Each run sends the latest available resting heart rate and respiratory rate from the past 30 days, using each measurement’s local date. Opening the profile shows the last upload and the date of each value. A fresh setup link lets the user replace the phone key or disconnect. The link expires in 15 minutes. Reopening the profile issues a fresh link.
 
 ## Strength workouts
 

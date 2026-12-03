@@ -30,7 +30,7 @@ function isUnsafe(method?: string) {
 export async function apiFetch<T>(path: string, options: APIRequestOptions = {}): Promise<T> {
   const headers = new Headers(options.headers);
   const { body, raw, ...init } = options;
-  const request: RequestInit = { ...init, headers, credentials: "include", cache: "no-store" };
+  const request: RequestInit = { ...init, headers, credentials: init.credentials ?? "include", cache: "no-store" };
 
   if (isUnsafe(options.method)) headers.set("X-Fitlog-Request", "1");
   if (body instanceof FormData) {
@@ -43,6 +43,7 @@ export async function apiFetch<T>(path: string, options: APIRequestOptions = {})
 
   const response = await fetch(path.startsWith("/api/") ? path : `/api/v1${path}`, request);
   if (raw) return response as T;
+  if (response.status === 204 && request.method === "DELETE") return undefined as T;
 
   const contentType = response.headers.get("content-type") ?? "";
   const payload: unknown = contentType.includes("application/json") ? await response.json() : await response.text();

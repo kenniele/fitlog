@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"fitlog/internal/applehealth"
 	"fitlog/internal/auth"
 	"fitlog/internal/bot"
 	"fitlog/internal/config"
@@ -198,7 +199,9 @@ func run(parent context.Context) error {
 	if err != nil {
 		return fmt.Errorf("provider sync: %w", err)
 	}
+	appleHealth := applehealth.NewStore(pool)
 	deps := bot.Deps{
+		AppleHealth:   appleHealth,
 		Whoop:         whoopReports,
 		FatSecret:     fsReports,
 		Articles:      articleReports,
@@ -233,7 +236,7 @@ func run(parent context.Context) error {
 	cb := server.NewCallbackHandler(oauthCfg, states, tokenStore, tb, logger)
 	articleHandler := obsidian.NewHandler(articleReports, logger)
 	controlCenterAPI := controlcenter.NewHandler(
-		controlCenterRepo, ownerID, cfg.DashboardToken, loc, controlcenter.WithEstimatedTDEE(cfg.NutritionEstimatedTDEE),
+		controlCenterRepo, ownerID, cfg.DashboardToken, loc, controlcenter.WithEstimatedTDEE(cfg.NutritionEstimatedTDEE), controlcenter.WithAppleHealth(appleHealth),
 	)
 	httpSrv := &http.Server{
 		Addr:              cfg.HTTPAddr,

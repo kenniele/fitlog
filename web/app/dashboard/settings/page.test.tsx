@@ -37,3 +37,30 @@ describe("SettingsPage query errors", () => {
     expect(screen.getByRole("button", { name: "Сохранить настройки" })).toBeEnabled();
   });
 });
+
+it("opens Apple Health setup through the authenticated settings endpoint", async () => {
+  const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, request) => {
+    const path = String(input);
+    let status = 200;
+    let payload: object;
+    if (path.endsWith("/apple-health/link")) {
+      expect(request?.method).toBe("POST");
+      expect(request?.credentials).toBe("include");
+      expect(new Headers(request?.headers).get("X-Fitlog-Request")).toBe("1");
+      status = 503;
+      payload = { error: { message: "Подключение временно недоступно" } };
+    } else if (path.endsWith("/sources")) {
+      payload = { data: [{ source: "apple_health", label: "Apple Health", status: "awaiting_sync", connected: false }] };
+    } else {
+      payload = { data: { timezone: "Europe/Moscow", first_day_of_week: 1, units: "metric" } };
+    }
+    return new Response(JSON.stringify(payload), { status, headers: { "content-type": "application/json" } });
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const user = userEvent.setup();
+  render(<QueryClientProvider client={client}><SettingsPage /></QueryClientProvider>);
+  expect(await screen.findByText("Ожидает данных")).toBeVisible();
+  expect(fetchMock.mock.calls.every(([url]) => !String(url).endsWith("/apple-health/link"))).toBe(true);
+  await user.click(screen.getByRole("button", { name: "Настроить Apple Health" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Подключение временно недоступно");
+});

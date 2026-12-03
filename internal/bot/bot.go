@@ -37,6 +37,7 @@ type FatSecretAuthorizer interface {
 }
 
 type Deps struct {
+	AppleHealth       appleHealthProfiles
 	Whoop             whoop.ReportUseCase
 	FatSecret         fatsecret.ReportUseCase
 	Articles          obsidian.ReportUseCase

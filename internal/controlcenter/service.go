@@ -7,9 +7,12 @@ import (
 	"math"
 	"strings"
 	"time"
+
+	"fitlog/internal/applehealth"
 )
 
 type Service struct {
+	appleHealth   *applehealth.Store
 	store         Store
 	ownerID       int64
 	loc           *time.Location
