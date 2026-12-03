@@ -37,6 +37,7 @@ type FatSecretAuthorizer interface {
 }
 
 type Deps struct {
+	MCP               personalMCP
 	AppleHealth       appleHealthProfiles
 	Whoop             whoop.ReportUseCase
 	FatSecret         fatsecret.ReportUseCase
@@ -130,6 +131,9 @@ func (b *Bot) registerHandlers() {
 	b.b.Handle("/start", b.handleMenu)
 	b.b.Handle(ProfileButton, b.handleProfile)
 	b.b.Handle("/profile", b.handleProfile)
+	if b.deps.MCP != nil {
+		b.registerProfileMCPHandlers()
+	}
 	b.b.Handle(TrainingButton, b.handleTrainingButton)
 	b.b.Handle("/health_summary", b.handleHealthSummary, b.ownerOnly)
 	b.b.Handle("/nutrition_analysis", b.handleNutritionAnalysis, b.ownerOnly)

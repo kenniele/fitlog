@@ -60,7 +60,7 @@ func newTestAdapter(store *testStore) *adapter {
 }
 func connect(t *testing.T, s *mcp.Server) *mcp.ClientSession {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), journalOwnerKey{}, int64(42)), 10*time.Second)
 	t.Cleanup(cancel)
 	a, b := mcp.NewInMemoryTransports()
 	session, err := s.Connect(ctx, a, nil)
@@ -195,7 +195,7 @@ func TestInvalidInputsAndErrorRedaction(t *testing.T) {
 	})
 }
 func TestStreamableHTTP(t *testing.T) {
-	handler := NewHandler(&testStore{}, Options{OwnerID: 42})
+	handler := NewHandler(&testStore{}, Options{ResolveOwner: func(context.Context) (int64, bool) { return 42, true }})
 	for _, body := range []string{
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,

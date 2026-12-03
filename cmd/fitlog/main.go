@@ -143,18 +143,19 @@ func run(parent context.Context) error {
 	defer pool.Close()
 	controlCenterRepo := controlcenter.NewRepository(pool)
 	var mcpHandler, mcpOAuth http.Handler
+	var mcpAuth *mcpauth.Server
 	if cfg.MCPEnabled {
-		mcpAuth, err := mcpauth.NewServer(mcpauth.Config{
+		mcpAuth, err = mcpauth.NewServer(mcpauth.Config{
 			BaseURL: publicBaseURL, OwnerID: ownerID,
 			ClientID: cfg.MCPClientID, ClientSecret: cfg.MCPClientSecret,
-			LoginToken: cfg.MCPLoginToken, RedirectURIs: cfg.MCPRedirectURIs,
+			LoginToken: cfg.MCPLoginToken, RedirectURIs: cfg.MCPRedirectURIs, HostedRedirectURIs: cfg.MCPHostedRedirectURIs,
 			AllowWrites: cfg.MCPAllowWrites,
 		}, pool, logger)
 		if err != nil {
 			return fmt.Errorf("MCP configuration: %w", err)
 		}
 		mcpHandler = mcpAuth.Protect(mcpserver.NewHandler(controlCenterRepo, mcpserver.Options{
-			OwnerID: ownerID, Location: loc, Logger: logger, CanWrite: mcpauth.CanWrite,
+			OwnerID: ownerID, Location: loc, Logger: logger, CanWrite: mcpauth.CanWrite, ResolveOwner: mcpauth.OwnerID,
 			EstimatedTDEE: cfg.NutritionEstimatedTDEE,
 		}))
 		mcpOAuth = mcpAuth.Routes()
@@ -225,6 +226,9 @@ func run(parent context.Context) error {
 		WorkoutChannelIDs: cfg.WorkoutChannels(),
 		Location:          loc,
 		Logger:            logger,
+	}
+	if mcpAuth != nil {
+		deps.MCP = mcpAuth
 	}
 	tb, err := bot.New(cfg.TelegramBotToken, ownerID, deps) //nolint:contextcheck // telebot HandlerFunc has no inheritable context.Context; handlers create their own.
 	if err != nil {

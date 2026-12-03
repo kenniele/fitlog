@@ -24,6 +24,9 @@ type oauthClient struct {
 	name, hash   string
 	redirectURIs []string
 	public       bool
+	loopback     bool
+	authMethod   string
+	secret       string
 	refresh      bool
 }
 
@@ -40,8 +43,8 @@ type nativeRegistration struct {
 	Nonce string `json:"nonce"`
 }
 
-// register implements RFC 7591 for public native clients. Registration grants
-// no data access: the owner must still approve each authorization with PKCE.
+// register implements RFC 7591 for public loopback clients and web clients
+// with preconfigured HTTPS callbacks. Registration alone grants no data access.
 // Signed client IDs keep unauthenticated registrations out of the database
 // (RFC 7591 A.5.2). No client-provided URLs are fetched by the server.
 func (s *Server) register(w http.ResponseWriter, r *http.Request) {
@@ -65,20 +68,37 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 400, "invalid_redirect_uri")
 		return
 	}
+	// One registration has a single redirect policy. Web callbacks match the
+	// allowlist byte-for-byte; native loopback callbacks allow a variable port.
+	web := s.webCallbackAllowed(metadata.RedirectURIs[0])
 	for _, raw := range metadata.RedirectURIs {
-		if _, ok := loopbackRedirect(raw); !ok {
-			oauthError(w, 400, "invalid_redirect_uri")
-			return
+		if web && s.webCallbackAllowed(raw) && !strings.Contains(raw, "#") {
+			continue
+		}
+		if _, ok := loopbackRedirect(raw); !web && ok {
+			continue
+		}
+		oauthError(w, 400, "invalid_redirect_uri")
+		return
+	}
+	if metadata.AuthMethod == "" {
+		metadata.AuthMethod = "none"
+		if web {
+			metadata.AuthMethod = "client_secret_basic" // RFC 7591 default
 		}
 	}
-	if len(metadata.ClientName) > 128 || (metadata.AuthMethod != "" && metadata.AuthMethod != "none") {
+	confidential := metadata.AuthMethod == "client_secret_basic" || metadata.AuthMethod == "client_secret_post"
+	if len(metadata.ClientName) > 128 || (metadata.AuthMethod != "none" && (!web || !confidential)) {
 		oauthError(w, 400, "invalid_client_metadata")
 		return
 	}
 	if metadata.ClientName == "" {
-		metadata.ClientName = "MCP desktop client"
+		if web {
+			metadata.ClientName = "MCP web client"
+		} else {
+			metadata.ClientName = "MCP desktop client"
+		}
 	}
-	metadata.AuthMethod = "none"
 	if len(metadata.GrantTypes) == 0 {
 		metadata.GrantTypes = []string{"authorization_code", "refresh_token"}
 	}
@@ -98,34 +118,45 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	registration := nativeRegistration{nativeMetadata: metadata, Nonce: randomToken()}
 	raw, _ := json.Marshal(registration)
 	payload := base64.RawURLEncoding.EncodeToString(raw)
-	id := nativeClientPrefix + payload + "." + s.signClient(payload)
+	id := nativeClientPrefix + payload + "." + s.clientMAC("fitlog-native-client-v1", payload)
 	if len(id) > maxClientID {
 		oauthError(w, 400, "invalid_client_metadata")
 		return
 	}
-	writeJSON(w, http.StatusCreated, struct {
+	response := struct {
 		nativeMetadata
-		ClientID string `json:"client_id"`
-		IssuedAt int64  `json:"client_id_issued_at"`
-	}{metadata, id, time.Now().Unix()})
+		ClientID     string `json:"client_id"`
+		IssuedAt     int64  `json:"client_id_issued_at"`
+		ClientSecret string `json:"client_secret,omitempty"`
+		ExpiresAt    *int64 `json:"client_secret_expires_at,omitempty"`
+	}{nativeMetadata: metadata, ClientID: id, IssuedAt: time.Now().Unix()}
+	if confidential {
+		response.ClientSecret = s.clientMAC("fitlog-web-client-secret-v1", id)
+		response.ExpiresAt = new(int64) // RFC 7591: 0 means no expiration.
+	}
+	writeJSON(w, http.StatusCreated, response)
 }
 
-func (s *Server) signClient(payload string) string {
+func (s *Server) clientMAC(purpose, data string) string {
 	mac := hmac.New(sha256.New, []byte(s.cfg.LoginToken))
-	_, _ = mac.Write([]byte("fitlog-native-client-v1\x00" + s.binding + "\x00" + payload))
+	_, _ = mac.Write([]byte(purpose + "\x00" + s.binding + "\x00" + data))
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func (s *Server) webCallbackAllowed(raw string) bool {
+	return slices.Contains(s.cfg.RedirectURIs, raw) || slices.Contains(s.cfg.HostedRedirectURIs, raw)
 }
 
 func (s *Server) resolveClient(id string) (oauthClient, bool) {
 	if id == s.cfg.ClientID {
 		// Empty hash preserves grants issued before native clients were supported.
-		return oauthClient{name: id, redirectURIs: s.cfg.RedirectURIs, refresh: true}, true
+		return oauthClient{name: id, secret: s.cfg.ClientSecret, redirectURIs: s.cfg.RedirectURIs, refresh: true}, true
 	}
 	if len(id) > maxClientID || !strings.HasPrefix(id, nativeClientPrefix) {
 		return oauthClient{}, false
 	}
 	payload, signature, ok := strings.Cut(strings.TrimPrefix(id, nativeClientPrefix), ".")
-	if !ok || !hmac.Equal([]byte(signature), []byte(s.signClient(payload))) {
+	if !ok || !hmac.Equal([]byte(signature), []byte(s.clientMAC("fitlog-native-client-v1", payload))) {
 		return oauthClient{}, false
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(payload)
@@ -133,15 +164,43 @@ func (s *Server) resolveClient(id string) (oauthClient, bool) {
 		return oauthClient{}, false
 	}
 	var registration nativeRegistration
-	if json.Unmarshal(raw, &registration) != nil || registration.Nonce == "" || registration.AuthMethod != "none" {
+	if json.Unmarshal(raw, &registration) != nil || registration.Nonce == "" || len(registration.RedirectURIs) == 0 {
 		return oauthClient{}, false
 	}
-	return oauthClient{name: registration.ClientName, hash: digest(id), redirectURIs: registration.RedirectURIs,
-		public: true, refresh: slices.Contains(registration.GrantTypes, "refresh_token")}, true
+	_, loopback := loopbackRedirect(registration.RedirectURIs[0])
+	if !loopback {
+		for _, callback := range registration.RedirectURIs {
+			if !s.webCallbackAllowed(callback) {
+				return oauthClient{}, false
+			}
+		}
+	}
+	client := oauthClient{name: registration.ClientName, hash: digest(id), redirectURIs: registration.RedirectURIs,
+		authMethod: registration.AuthMethod, loopback: loopback, refresh: slices.Contains(registration.GrantTypes, "refresh_token")}
+	switch registration.AuthMethod {
+	case "none":
+		client.public = true
+	case "client_secret_basic", "client_secret_post":
+		if loopback {
+			return oauthClient{}, false
+		}
+		client.secret = s.clientMAC("fitlog-web-client-secret-v1", id)
+	default:
+		return oauthClient{}, false
+	}
+	return client, true
+}
+
+func (c oauthClient) acceptsSecret(secret string, basic bool) bool {
+	// The static client historically supports either secret transport.
+	if c.authMethod != "" && basic != (c.authMethod == "client_secret_basic") {
+		return false
+	}
+	return !c.public && equal(secret, c.secret)
 }
 
 func (c oauthClient) allowsRedirect(raw string) bool {
-	if !c.public {
+	if !c.loopback {
 		return slices.Contains(c.redirectURIs, raw)
 	}
 	requested, ok := loopbackRedirect(raw)

@@ -21,20 +21,30 @@ import (
 )
 
 type memoryGrant struct {
+	owner int64
 	grant
 	access, refresh             string
 	accessExpiry, refreshExpiry time.Time
 }
 type memoryStore struct {
-	mu      sync.Mutex
-	grants  []memoryGrant
-	failure error
+	mu       sync.Mutex
+	profiles map[string]int64
+	grants   []memoryGrant
+	failure  error
 }
 
 func (s *memoryStore) SaveCode(_ context.Context, g grant) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.grants = append(s.grants, memoryGrant{grant: g})
+	var owner int64
+	if g.LoginHash != "" {
+		owner = s.profiles[g.LoginHash]
+		if owner == 0 {
+			return errInvalidGrant
+		}
+		delete(s.profiles, g.LoginHash)
+	}
+	s.grants = append(s.grants, memoryGrant{grant: g, owner: owner})
 	return s.failure
 }
 func (s *memoryStore) Exchange(_ context.Context, e exchange) (string, error) {
@@ -65,18 +75,18 @@ func (s *memoryStore) Exchange(_ context.Context, e exchange) (string, error) {
 	}
 	return "", errInvalidGrant
 }
-func (s *memoryStore) Validate(_ context.Context, hash, binding string) (string, error) {
+func (s *memoryStore) Validate(_ context.Context, hash, binding string) (accessGrant, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.failure != nil {
-		return "", s.failure
+		return accessGrant{}, s.failure
 	}
 	for _, g := range s.grants {
 		if g.Binding == binding && g.access == hash && time.Now().Before(g.accessExpiry) {
-			return g.Scope, nil
+			return accessGrant{Scope: g.Scope, PersonalOwnerID: g.owner}, nil
 		}
 	}
-	return "", errInvalidGrant
+	return accessGrant{}, errInvalidGrant
 }
 func (s *memoryStore) Revoke(_ context.Context, hash, binding, clientHash string) error {
 	s.mu.Lock()

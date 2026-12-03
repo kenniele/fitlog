@@ -475,6 +475,7 @@ func (r *PostgresRepository) DeleteAll(ctx context.Context, ownerID int64) error
 	defer func() { _ = tx.Rollback(ctx) }()
 	statements := []string{
 		`DELETE FROM apple_health_connections WHERE owner_id=$1`,
+		`DELETE FROM mcp_personal_connections WHERE owner_id=$1`,
 		`DELETE FROM data_imports WHERE owner_id=$1`,
 		`DELETE FROM dashboard_settings WHERE owner_id=$1`, `DELETE FROM body_measurements WHERE owner_id=$1`,
 		`DELETE FROM nutrition_days WHERE owner_id=$1`, `DELETE FROM sleep_entries WHERE owner_id=$1`,

@@ -1,4 +1,4 @@
-// Package mcpauth implements single-owner OAuth for web and native MCP clients.
+// Package mcpauth implements journal-scoped OAuth for web and native MCP clients.
 // It is intentionally separate from provider OAuth tokens and dashboard cookies.
 package mcpauth
 
@@ -34,13 +34,14 @@ const (
 )
 
 type Config struct {
-	BaseURL      string
-	OwnerID      int64
-	ClientID     string
-	ClientSecret string
-	LoginToken   string
-	RedirectURIs []string
-	AllowWrites  bool
+	BaseURL            string
+	OwnerID            int64
+	ClientID           string
+	ClientSecret       string
+	LoginToken         string
+	RedirectURIs       []string
+	HostedRedirectURIs []string // Additional exact callbacks for dynamically registered web clients.
+	AllowWrites        bool
 }
 
 type Server struct {
@@ -69,7 +70,7 @@ func newServer(cfg Config, store grantStore, logger *slog.Logger) (*Server, erro
 	if len(cfg.RedirectURIs) == 0 {
 		return nil, errors.New("MCP requires at least one exact OAuth redirect URI")
 	}
-	for _, raw := range cfg.RedirectURIs {
+	for _, raw := range slices.Concat(cfg.RedirectURIs, cfg.HostedRedirectURIs) {
 		redirect, err := url.Parse(raw)
 		if err != nil || redirect.Scheme != "https" || redirect.Host == "" || redirect.User != nil || redirect.Fragment != "" {
 			return nil, errors.New("MCP redirect URIs must be exact HTTPS URLs without fragments or userinfo")
@@ -153,7 +154,7 @@ func (s *Server) Protect(next http.Handler) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
 		defer cancel()
-		scope, err := s.store.Validate(ctx, digest(parts[1]), s.binding)
+		access, err := s.store.Validate(ctx, digest(parts[1]), s.binding)
 		if err != nil {
 			if !errors.Is(err, errInvalidGrant) {
 				s.internalError(w, r, err)
@@ -162,13 +163,19 @@ func (s *Server) Protect(next http.Handler) http.Handler {
 			s.challenge(w)
 			return
 		}
+		scope := access.Scope
 		if !hasScope(scope, ReadScope) {
 			s.challenge(w)
 			return
 		}
-		if !s.cfg.AllowWrites {
+		ownerID := s.cfg.OwnerID
+		if access.PersonalOwnerID > 0 {
+			ownerID = access.PersonalOwnerID
+		}
+		if !s.cfg.AllowWrites || access.PersonalOwnerID > 0 {
 			scope = ReadScope
 		}
+		ctx = context.WithValue(ctx, ownerKey{}, ownerID)
 		ctx = context.WithValue(ctx, scopeKey{}, scope)
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		next.ServeHTTP(w, r.WithContext(ctx))
@@ -256,12 +263,28 @@ func (s *Server) authorize(w http.ResponseWriter, r *http.Request) {
 	if r.PostForm.Get("decision") != "allow" {
 		response.Set("error", "access_denied")
 	} else {
-		if !equal(s.cfg.LoginToken, r.PostForm.Get("login_token")) {
+		login := r.PostForm.Get("login_token")
+		var loginHash string
+		if !equal(s.cfg.LoginToken, login) {
+			login = strings.TrimSpace(login)
+			if !strings.HasPrefix(login, profileCodePrefix) || len(login) > 128 {
+				oauthError(w, 401, "access_denied")
+				return
+			}
+			loginHash = s.loginDigest(login)
+			// A profile code always consents to reading, including when a client
+			// requests all advertised scopes or the profile belongs to the owner.
+			scope = ReadScope
+			if client.refresh {
+				scope += " offline_access"
+			}
+		}
+		code := randomToken()
+		err := s.store.SaveCode(r.Context(), grant{LoginHash: loginHash, Binding: s.binding, ClientHash: client.hash, Scope: scope, RedirectURI: q.Get("redirect_uri"), Challenge: q.Get("code_challenge"), CodeHash: digest(code), CodeExpiresAt: time.Now().Add(5 * time.Minute)})
+		if errors.Is(err, errInvalidGrant) {
 			oauthError(w, 401, "access_denied")
 			return
 		}
-		code := randomToken()
-		err := s.store.SaveCode(r.Context(), grant{Binding: s.binding, ClientHash: client.hash, Scope: scope, RedirectURI: q.Get("redirect_uri"), Challenge: q.Get("code_challenge"), CodeHash: digest(code), CodeExpiresAt: time.Now().Add(5 * time.Minute)})
 		if err != nil {
 			s.internalError(w, r, err)
 			return
@@ -324,7 +347,7 @@ func (s *Server) authenticateClient(w http.ResponseWriter, r *http.Request) (oau
 		}
 		return client, true
 	}
-	if !valid || !equal(secret, s.cfg.ClientSecret) {
+	if !valid || !client.acceptsSecret(secret, ok) {
 		w.Header().Set("WWW-Authenticate", `Basic realm="FitLog MCP"`)
 		oauthError(w, 401, "invalid_client")
 		return oauthClient{}, false
@@ -447,7 +470,7 @@ var consentPage = template.Must(template.New("consent").Parse(`<!doctype html><h
 <main><h1>Подключить FitLog</h1><p>Приложение <strong>{{.Client}}</strong> запрашивает доступ к твоему журналу тренировок и здоровья.</p>
 <p>Разрешения: <code>{{.Scope}}</code></p><p><code>fitlog:read</code> — чтение данных; <code>fitlog:write</code> — добавление записей; <code>offline_access</code> — сохранение подключения с автоматическим продлением. Каждое обновление продлевает доступ на 90 дней; после 90 дней без обновления потребуется повторный вход. Доступ можно отозвать в любой момент.</p>
 <p>После входа ты вернёшься на <code>{{.Redirect}}</code>.</p>
-<form method="post" action="{{.Action}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><label for="login">Ключ подключения FitLog</label><input id="login" name="login_token" type="password" autocomplete="off"><p>Введи ключ только на этой странице FitLog. Не отправляй его в чат.</p><button name="decision" value="allow">Разрешить доступ</button><button name="decision" value="deny">Отмена</button></form></main></html>`))
+<form method="post" action="{{.Action}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><label for="login">Код из профиля FitLog или ключ владельца</label><input id="login" name="login_token" type="password" autocomplete="off"><p>В личном чате бота открой /profile → «Подключить MCP». Код действует 10 минут и разрешает только чтение твоего журнала, включая тренировки, питание и здоровье. Отозвать этот доступ можно в профиле.</p><button name="decision" value="allow">Разрешить доступ</button><button name="decision" value="deny">Отмена</button></form></main></html>`))
 
 func (s *Server) consentCSRF(nonce string, query url.Values) string {
 	mac := hmac.New(sha256.New, []byte(s.cfg.LoginToken))

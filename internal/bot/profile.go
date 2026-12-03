@@ -35,17 +35,39 @@ func (b *Bot) handleProfile(c tele.Context) error {
 	} else {
 		text += "\nПосле первой завершённой тренировки здесь появятся её дата и название."
 	}
-	if b.deps.AppleHealth == nil {
+	menu := &tele.ReplyMarkup{}
+	var rows []tele.Row
+	if b.deps.AppleHealth != nil {
+		details, button, err := b.appleHealthProfile(ctx, user.ID, menu)
+		if err != nil {
+			return err
+		}
+		text += details
+		rows = append(rows, menu.Row(button))
+	}
+	if b.deps.MCP != nil {
+		rows = append(rows,
+			menu.Row(menu.Data("Подключить MCP", mcpConnect)),
+			menu.Row(menu.Data("Отозвать доступ MCP", mcpRevoke)),
+		)
+	}
+	if len(rows) == 0 {
 		return c.Send(text, mainMenu(user.ID == b.ownerID))
 	}
-	profile, err := b.deps.AppleHealth.Profile(ctx, user.ID)
+	menu.Inline(rows...)
+	return c.Send(text, menu)
+}
+
+func (b *Bot) appleHealthProfile(ctx context.Context, userID int64, menu *tele.ReplyMarkup) (string, tele.Btn, error) {
+	profile, err := b.deps.AppleHealth.Profile(ctx, userID)
 	if err != nil {
-		return fmt.Errorf("load Apple Health profile: %w", err)
+		return "", tele.Btn{}, fmt.Errorf("load Apple Health profile: %w", err)
 	}
-	path, err := b.deps.AppleHealth.IssueLink(ctx, user.ID)
+	path, err := b.deps.AppleHealth.IssueLink(ctx, userID)
 	if err != nil {
-		return fmt.Errorf("issue Apple Health link: %w", err)
+		return "", tele.Btn{}, fmt.Errorf("issue Apple Health link: %w", err)
 	}
+	var text string
 	label := "Подключить Apple Health"
 	if profile.Enabled {
 		label = "Настроить Apple Health"
@@ -64,7 +86,5 @@ func (b *Bot) handleProfile(c tele.Context) error {
 			text += fmt.Sprintf("\nЧастота дыхания · %g дых/мин (%s)", reading.Value, reading.Date)
 		}
 	}
-	menu := &tele.ReplyMarkup{}
-	menu.Inline(menu.Row(menu.URL(label, b.deps.PublicBaseURL+path)))
-	return c.Send(text, menu)
+	return text, menu.URL(label, b.deps.PublicBaseURL+path), nil
 }

@@ -413,7 +413,7 @@ func TestNativeMCPToolScopes(t *testing.T) {
 			result := tokens(t, publicRequest(s, "/oauth/mcp/token", form))
 			s.cfg.AllowWrites = tt.writes
 			h := server.RouterWithMCP(nil, nil, nil, nil, nil,
-				s.Protect(mcpserver.NewHandler(nil, mcpserver.Options{OwnerID: s.cfg.OwnerID, CanWrite: CanWrite})), s.Routes())
+				s.Protect(mcpserver.NewHandler(nil, mcpserver.Options{OwnerID: s.cfg.OwnerID, ResolveOwner: OwnerID, CanWrite: CanWrite})), s.Routes())
 			r := httptest.NewRequest("POST", s.resource(), strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 			r.Header.Set("Authorization", "Bearer "+result["access_token"].(string))
 			r.Header.Set("Content-Type", "application/json")
@@ -430,5 +430,116 @@ func TestNativeMCPToolScopes(t *testing.T) {
 				t.Fatalf("tools after OAuth: %d %s (%v)", w.Code, w.Body.String(), err)
 			}
 		})
+	}
+}
+
+func TestWebRegistrationExchangesPKCE(t *testing.T) {
+	for _, method := range []string{"none", "client_secret_basic", "client_secret_post", ""} {
+		t.Run("method="+method, func(t *testing.T) {
+			s, store := testServer(t)
+			callback := s.cfg.RedirectURIs[0]
+			register := func() (string, string, string) {
+				t.Helper()
+				b, _ := json.Marshal(nativeMetadata{RedirectURIs: []string{callback}, AuthMethod: method})
+				w := registrationRequest(s, string(b))
+				if w.Code != http.StatusCreated {
+					t.Fatalf("registration status %d: %s", w.Code, w.Body.String())
+				}
+				var result struct {
+					ClientID string `json:"client_id"`
+					Secret   string `json:"client_secret"`
+					Method   string `json:"token_endpoint_auth_method"`
+					Expires  *int64 `json:"client_secret_expires_at"`
+				}
+				if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+					t.Fatal(err)
+				}
+				want := method
+				if want == "" {
+					want = "client_secret_basic"
+				}
+				if result.Method != want || result.ClientID == "" || (result.Secret == "") != (want == "none") {
+					t.Fatalf("registration returned inconsistent credentials for %q", want)
+				}
+				if want != "none" && (result.Expires == nil || *result.Expires != 0) {
+					t.Fatal("missing client_secret_expires_at")
+				}
+				return result.ClientID, result.Secret, want
+			}
+			id, secret, wantMethod := register()
+			otherID, otherSecret, _ := register()
+			if otherID == id || (secret != "" && secret == otherSecret) || len(store.grants) != 0 {
+				t.Fatal("registration must produce independent client credentials without creating a grant")
+			}
+			q := nativeQuery(s, id, callback)
+			cookie, csrf := beginConsent(t, s, q)
+			if approve(t, s, q, cookie, csrf, secret).Code != http.StatusUnauthorized || len(store.grants) != 0 {
+				t.Fatal("a client credential cannot grant consent")
+			}
+			form := nativeCodeForm(s, id, callback, approveQuery(t, s, q))
+			exchange := func(f url.Values, password, authMethod string) *httptest.ResponseRecorder {
+				t.Helper()
+				f = cloneValues(f)
+				if authMethod == "client_secret_post" {
+					f.Set("client_secret", password)
+				}
+				req := httptest.NewRequest("POST", s.cfg.BaseURL+"/oauth/mcp/token", strings.NewReader(f.Encode()))
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				if authMethod == "client_secret_basic" {
+					req.SetBasicAuth(id, password)
+				}
+				w := httptest.NewRecorder()
+				s.Routes().ServeHTTP(w, req)
+				return w
+			}
+			for _, wrong := range []string{s.cfg.ClientSecret, otherSecret} {
+				if wantMethod == "none" {
+					break
+				}
+				if w := exchange(form, wrong, wantMethod); w.Code != http.StatusUnauthorized {
+					t.Errorf("wrong client secret returned %d, want 401", w.Code)
+				}
+			}
+			for _, wrongMethod := range []string{"none", "client_secret_basic", "client_secret_post"} {
+				if wrongMethod != wantMethod {
+					if w := exchange(form, secret, wrongMethod); w.Code != http.StatusUnauthorized {
+						t.Errorf("method %q for %q returned %d, want 401", wrongMethod, wantMethod, w.Code)
+					}
+				}
+			}
+			wrongPKCE := cloneValues(form)
+			wrongPKCE.Set("code_verifier", strings.Repeat("x", 43))
+			if w := exchange(wrongPKCE, secret, wantMethod); w.Code != http.StatusBadRequest {
+				t.Errorf("wrong PKCE returned %d, want 400", w.Code)
+			}
+			_ = tokens(t, exchange(form, secret, wantMethod))
+		})
+	}
+}
+
+func TestWebRegistrationRequiresExactConfiguredRedirects(t *testing.T) {
+	cfg := testConfig()
+	second := cfg.RedirectURIs[0] + "?v=2"
+	cfg.RedirectURIs = append(cfg.RedirectURIs, second)
+	s, err := newServer(cfg, &memoryStore{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	callback := cfg.RedirectURIs[0]
+	for _, redirects := range [][]string{{callback, "http://127.0.0.1/callback"}, {"http://127.0.0.1/callback", callback}, {callback, callback + "/"}, {callback, callback + "#"}} {
+		body, _ := json.Marshal(nativeMetadata{RedirectURIs: redirects})
+		if w := registrationRequest(s, string(body)); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "invalid_redirect_uri") {
+			t.Errorf("registration with %v returned %d", redirects, w.Code)
+		}
+	}
+	id := registerNative(t, s, callback)
+	client, valid := s.resolveClient(id)
+	if !valid || !client.allowsRedirect(callback) {
+		t.Fatal("valid registered callback rejected")
+	}
+	for _, wrong := range []string{second, callback + "/", strings.Replace(callback, ".com/", ".com:443/", 1), "http://127.0.0.1/callback"} {
+		if client.allowsRedirect(wrong) {
+			t.Errorf("unexpected redirect accepted %q", wrong)
+		}
 	}
 }

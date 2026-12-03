@@ -111,7 +111,7 @@ func TestPostgresMCPJournal(t *testing.T) {
 		t.Fatal(err)
 	}
 	tok := tokens(t, tokenRequest(s, codeForm(s, approvedCode(t, s))))["access_token"].(string)
-	handler := server.RouterWithMCP(nil, nil, pool, nil, nil, s.Protect(mcpserver.NewHandler(repo, mcpserver.Options{OwnerID: owner, CanWrite: CanWrite})), s.Routes())
+	handler := server.RouterWithMCP(nil, nil, pool, nil, nil, s.Protect(mcpserver.NewHandler(repo, mcpserver.Options{OwnerID: owner, ResolveOwner: OwnerID, CanWrite: CanWrite})), s.Routes())
 	call := func(t *testing.T, name string, args any) (json.RawMessage, bool) {
 		t.Helper()
 		body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": args}})
