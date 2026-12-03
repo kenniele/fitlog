@@ -65,11 +65,12 @@ func (h *apiHandler) withAppleKey(f func(http.ResponseWriter, *http.Request, str
 			result, err = f(w, r, key)
 		}
 		var invalidRequest *requestError
+		var measurement *applehealth.InvalidMeasurement
 		switch {
 		case errors.Is(err, applehealth.ErrCredential):
 			writeAPIError(w, http.StatusUnauthorized, "invalid_credential", "Ключ недействителен или срок его действия истёк.", nil)
-		case errors.Is(err, applehealth.ErrSample):
-			writeAPIError(w, http.StatusUnprocessableEntity, "invalid_measurement", "Проверьте дату, тип и значение измерения.", nil)
+		case errors.As(err, &measurement):
+			writeAPIError(w, http.StatusUnprocessableEntity, "invalid_measurement", measurement.Message, map[string]string{measurement.Field: measurement.Message})
 		case errors.As(err, &invalidRequest):
 			writeRequestError(w, err)
 		case err != nil:

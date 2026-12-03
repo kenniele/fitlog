@@ -18,6 +18,15 @@ var (
 	ErrSample     = errors.New("invalid Apple Health measurement")
 )
 
+// InvalidMeasurement identifies the rejected field without echoing private data.
+type InvalidMeasurement struct {
+	Field   string
+	Message string
+}
+
+func (e *InvalidMeasurement) Error() string { return e.Message }
+func (e *InvalidMeasurement) Unwrap() error { return ErrSample }
+
 type Store struct{ pool *pgxpool.Pool }
 
 func NewStore(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
@@ -89,13 +98,13 @@ func (s *Store) Disconnect(ctx context.Context, setupKey string) error {
 
 func (s *Store) Save(ctx context.Context, syncKey string, sample Reading) error {
 	if _, err := time.Parse(time.DateOnly, sample.Date); err != nil || sample.Date < "0001-01-01" {
-		return ErrSample
+		return &InvalidMeasurement{Field: "date", Message: "Для синхронизации нужна дата в формате ГГГГ-ММ-ДД. Проверьте формат даты в команде FitLog Health."}
 	}
 	if sample.Metric != RestingHeartRate && sample.Metric != RespiratoryRate {
-		return ErrSample
+		return &InvalidMeasurement{Field: "metric", Message: "Команда должна передать пульс в покое или частоту дыхания."}
 	}
 	if sample.Value < 0.01 || sample.Value > 999 || math.IsNaN(sample.Value) {
-		return ErrSample
+		return &InvalidMeasurement{Field: "value", Message: "Значение измерения должно быть числом от 0,01 до 999. Проверьте, что в команде выбрано значение образца здоровья."}
 	}
 	var heart, breathing *float64
 	if sample.Metric == RestingHeartRate {

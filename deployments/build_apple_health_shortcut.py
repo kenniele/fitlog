@@ -93,8 +93,7 @@ def workflow():
         date = add("properties.health.quantity", "Start Date", WFInput=item,
                    WFContentItemPropertyName="Start Date")
         day = add("format.date", "Formatted Date", WFDate=attachment(date),
-                  WFDateFormatStyle="Custom", WFDateFormat="Custom", WFDateFormatString="yyyy-MM-dd",
-                  WFTimeFormatStyle="None")
+                  WFDateFormatStyle="ISO 8601", WFISO8601IncludeTime=False)
         value = add("properties.health.quantity", "Value", WFInput=item, WFContentItemPropertyName="Value")
         number = add("number", "Number", WFNumberActionNumber=attachment(value))
         add("downloadurl", WFURL=token_string(reference=url), WFHTTPMethod="POST",
