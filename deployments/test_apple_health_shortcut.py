@@ -15,7 +15,11 @@ class AppleHealthShortcutTest(unittest.TestCase):
             if kind == "properties.health.quantity" and params["WFContentItemPropertyName"] == "Start Date":
                 sample_date = params["UUID"]
             elif kind == "format.date":
-                self.assertEqual(params["WFDate"]["Value"]["OutputUUID"], sample_date)
+                date_field = params["WFDate"]
+                self.assertEqual(date_field["WFSerializationType"], "WFTextTokenString")
+                self.assertEqual(date_field["Value"]["string"], "\ufffc")
+                date_reference = date_field["Value"]["attachmentsByRange"]["{0, 1}"]
+                self.assertEqual(date_reference["OutputUUID"], sample_date)
                 style = params["WFDateFormatStyle"]
                 if style == "Custom":
                     self.assertEqual(params["WFDateFormat"], "yyyy-MM-dd")

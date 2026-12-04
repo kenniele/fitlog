@@ -92,7 +92,7 @@ def workflow():
         item = attachment({"Type": "Variable", "VariableName": "Repeat Item"})
         date = add("properties.health.quantity", "Start Date", WFInput=item,
                    WFContentItemPropertyName="Start Date")
-        day = add("format.date", "Formatted Date", WFDate=attachment(date),
+        day = add("format.date", "Formatted Date", WFDate=token_string(reference=date),
                   WFDateFormatStyle="ISO 8601", WFISO8601IncludeTime=False)
         value = add("properties.health.quantity", "Value", WFInput=item, WFContentItemPropertyName="Value")
         number = add("number", "Number", WFNumberActionNumber=attachment(value))
