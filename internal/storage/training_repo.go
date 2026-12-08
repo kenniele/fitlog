@@ -870,10 +870,10 @@ func (r *TrainingRepo) StartSession(ctx context.Context, ownerID, programID int6
 			}
 			history := []progression.PreviousSession(nil)
 			if previous != nil {
-				history = append(history, *previous)
+				history = append(history, previous.PreviousSession)
 			}
 			recommendation, err = engine.Recommend(ctx, progression.Input{
-				Exercise: prescriptionConfig(snapshot.plan), History: history,
+				Exercise: snapshot.plan.ProgressionConfig(), History: history,
 			})
 			if err != nil {
 				return training.Session{}, fmt.Errorf("recommend %q: %w", snapshot.name, err)
@@ -920,25 +920,28 @@ func (r *TrainingRepo) StartSession(ctx context.Context, ownerID, programID int6
 	return r.loadSession(ctx, r.pool, ownerID, sessionID)
 }
 
-func prescriptionConfig(plan training.ExercisePrescription) progression.ExerciseConfig {
-	return progression.ExerciseConfig{
-		WorkingSets: plan.WorkingSets, MinReps: plan.Reps.Min, MaxReps: plan.Reps.Max,
-		TargetRIR: plan.TargetRIR, WeightStepKG: plan.WeightStepKG, StartingWeight: plan.StartingWeight,
-		RestSeconds: plan.RestSeconds, AfterSeconds: plan.AfterSeconds, Progression: plan.Progression,
-	}
+// ProgressionHistory is the most recent finished exercise with completed working sets.
+type ProgressionHistory struct {
+	progression.PreviousSession
+	StartedAt time.Time
+	Note      string
+}
+
+func (r *TrainingRepo) ProgressionHistory(ctx context.Context, ownerID int64, exerciseID *int64, name string, before time.Time) (*ProgressionHistory, error) {
+	return previousProgressionSession(ctx, r.pool, ownerID, exerciseID, name, before)
 }
 
 func previousProgressionSession(
 	ctx context.Context,
-	tx pgx.Tx,
+	db trainingQuerier,
 	ownerID int64,
 	exerciseID *int64,
 	exerciseName string,
 	before time.Time,
-) (*progression.PreviousSession, error) {
-	rows, err := tx.Query(ctx, `
+) (*ProgressionHistory, error) {
+	rows, err := db.Query(ctx, `
 		WITH previous AS (
-			SELECT exercise.id
+			SELECT exercise.id, session.started_at, exercise.note
 			FROM training_sessions session
 			JOIN training_session_exercises exercise ON exercise.session_id = session.id
 			WHERE session.owner_id = $1
@@ -959,26 +962,28 @@ func previousProgressionSession(
 			ORDER BY session.started_at DESC, session.id DESC
 			LIMIT 1
 		)
-		SELECT set.type, set.actual_weight_kg::double precision,
+		SELECT previous.started_at, previous.note, set.type, set.actual_weight_kg::double precision,
 		       set.actual_reps, set.actual_rir::double precision
 		FROM previous
 		JOIN training_sets set ON set.session_exercise_id = previous.id
-		WHERE set.completed_at IS NOT NULL AND set.actual_reps IS NOT NULL
+		WHERE set.type = 'working' AND set.completed_at IS NOT NULL AND set.actual_reps IS NOT NULL
 		ORDER BY set.position`, ownerID, before, exerciseID, exerciseName)
 	if err != nil {
 		return nil, fmt.Errorf("select progression history for %q: %w", exerciseName, err)
 	}
 	defer rows.Close()
-	var previous *progression.PreviousSession
+	var previous *ProgressionHistory
 	for rows.Next() {
+		var startedAt time.Time
+		var note string
 		var set progression.Set
 		var setType string
 		var weight, rir pgtype.Float8
-		if err := rows.Scan(&setType, &weight, &set.Reps, &rir); err != nil {
+		if err := rows.Scan(&startedAt, &note, &setType, &weight, &set.Reps, &rir); err != nil {
 			return nil, fmt.Errorf("scan progression history for %q: %w", exerciseName, err)
 		}
 		if previous == nil {
-			previous = &progression.PreviousSession{}
+			previous = &ProgressionHistory{StartedAt: startedAt, Note: note}
 		}
 		set.Type = progression.SetType(setType)
 		if weight.Valid {
@@ -1653,7 +1658,7 @@ func (r *TrainingRepo) loadSession(ctx context.Context, db trainingQuerier, owne
 
 	const exercisesQuery = `
 		SELECT e.id, e.exercise_id, e.position, e.name, e.note, e.complete,
-		       e.warmup_plan, e.recommendation,
+		       e.warmup_plan, e.recommendation, COALESCE(e.weight_step_kg, 0)::double precision,
 		       e.planned_weight_kg::double precision,
 		       e.planned_min_reps, e.planned_max_reps, e.planned_working_sets,
 		       e.planned_target_rir::double precision, e.planned_rest_seconds, e.overridden,
@@ -1686,7 +1691,7 @@ func (r *TrainingRepo) loadSession(ctx context.Context, db trainingQuerier, owne
 		var startedAt, completedAt, setRestUntil pgtype.Timestamptz
 		if err := rows.Scan(
 			&exercise.ID, &exerciseID, &exercise.Position, &exercise.Name, &exercise.Note, &exercise.Complete,
-			&warmupJSON, &recommendationJSON,
+			&warmupJSON, &recommendationJSON, &exercise.WeightStepKG,
 			&planWeight, &planMin, &planMax, &planSets, &planRIR, &planRest, &exercise.Overridden,
 			&setID, &setPosition, &setType,
 			&setPlanWeight, &setPlanMin, &setPlanMax, &setPlanRIR,

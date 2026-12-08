@@ -16,6 +16,7 @@ import (
 	"fitlog/internal/applehealth"
 	"fitlog/internal/auth"
 	"fitlog/internal/bot"
+	"fitlog/internal/chatgpt"
 	"fitlog/internal/config"
 	"fitlog/internal/controlcenter"
 	"fitlog/internal/fatsecret"
@@ -27,6 +28,7 @@ import (
 	"fitlog/internal/server"
 	"fitlog/internal/storage"
 	"fitlog/internal/training"
+	"fitlog/internal/weightadvice"
 	"fitlog/internal/whoop"
 	"fitlog/migrations"
 )
@@ -191,7 +193,8 @@ func run(parent context.Context) error {
 	whoopProvider := whoop.NewOAuthProvider(tokenStore, oauthCfg, logger)
 	whoopGate := providersync.NewGate()
 	whoopReports := providersync.SerializeWhoopReports(whoopGate, whoop.NewUseCase(whoopProvider, loc))
-	trainingReports := training.NewUseCase(storage.NewTrainingRepo(pool))
+	trainingRepo := storage.NewTrainingRepo(pool)
+	trainingReports := training.NewUseCase(trainingRepo)
 	providerSync, err := providersync.NewWorker(providersync.Config{
 		OwnerID: ownerID, Location: loc,
 		Interval: cfg.ProviderSyncInterval, LookbackDays: cfg.ProviderSyncLookbackDays,
@@ -211,6 +214,7 @@ func run(parent context.Context) error {
 		States:        states,
 		FatSecretAuth: fsOAuth,
 		Training:      trainingReports,
+		WeightReport:  weightadvice.New(trainingRepo, controlCenterRepo, loc),
 		ExportTraining: func(ctx context.Context, userID int64, format string) ([]byte, error) {
 			settings, err := controlCenterRepo.Settings(ctx, userID, loc.String())
 			if err != nil {
@@ -226,6 +230,9 @@ func run(parent context.Context) error {
 		WorkoutChannelIDs: cfg.WorkoutChannels(),
 		Location:          loc,
 		Logger:            logger,
+	}
+	if cfg.ChatGPTCredentials != "" {
+		deps.WeightModel = chatgpt.New(cfg.ChatGPTCredentials, cfg.ChatGPTModel, ownerID)
 	}
 	if mcpAuth != nil {
 		deps.MCP = mcpAuth

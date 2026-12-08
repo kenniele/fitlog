@@ -162,6 +162,10 @@ limitations.
 | `OBSIDIAN_ARTICLES_PATH`       | no       | Folder containing publishable `.md` files; read recursively          |
 | `PUBLIC_BASE_URL`              | no       | Public origin for Apple Health and article links; falls back to Whoop redirect origin |
 
+## Telegram weight advice
+
+In the owner's private chat, open **Тренировка 🏋️ → Подобрать веса на сегодня** and choose a workout, or tap the same button during an active session. FitLog sends a separate message with the starting weights and rep ranges. Connecting the owner’s ChatGPT plan lets the model also consider recent sleep, recovery and nutrition. If ChatGPT is unavailable, the bot shows the journal’s progression calculation. See [account setup and deployment](docs/weight-adviser.md).
+
 ## Telegram UI
 
 In a private chat, anyone can import a program, log workouts, view their own history

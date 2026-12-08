@@ -90,6 +90,14 @@ func (p ExercisePrescription) Structured() bool {
 	return p.WorkingSets > 0 && p.Reps.Min > 0 && p.Reps.Max >= p.Reps.Min
 }
 
+func (plan ExercisePrescription) ProgressionConfig() progression.ExerciseConfig {
+	return progression.ExerciseConfig{
+		WorkingSets: plan.WorkingSets, MinReps: plan.Reps.Min, MaxReps: plan.Reps.Max,
+		TargetRIR: plan.TargetRIR, WeightStepKG: plan.WeightStepKG, StartingWeight: plan.StartingWeight,
+		RestSeconds: plan.RestSeconds, AfterSeconds: plan.AfterSeconds, Progression: plan.Progression,
+	}
+}
+
 type Recommendation = progression.Recommendation
 
 type ExerciseOverride struct {
@@ -247,6 +255,7 @@ type SessionExercise struct {
 	Sets           []WorkoutSet
 	Warmup         []WarmupSet
 	Recommendation Recommendation
+	WeightStepKG   float64
 	Plan           Recommendation
 	Overridden     bool
 }

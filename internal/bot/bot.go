@@ -47,6 +47,8 @@ type Deps struct {
 	States            StateIssuer
 	FatSecretAuth     FatSecretAuthorizer
 	Training          *training.UseCase
+	WeightReport      weightReportBuilder
+	WeightModel       weightAdviceModel
 	ExportTraining    func(context.Context, int64, string) ([]byte, error)
 	WorkoutChannelIDs []int64
 	Location          *time.Location
@@ -56,9 +58,10 @@ type Deps struct {
 // Bot is deliberately a thin delivery adapter. Fetching, transformation, and
 // formatting live in the provider-specific use cases.
 type Bot struct {
-	b       *tele.Bot
-	deps    Deps
-	ownerID int64
+	b          *tele.Bot
+	deps       Deps
+	ownerID    int64
+	weightJobs chan weightJob
 }
 
 func New(token string, ownerID int64, deps Deps) (*Bot, error) {
@@ -79,7 +82,7 @@ func New(token string, ownerID int64, deps Deps) (*Bot, error) {
 		return nil, fmt.Errorf("telebot init: %w", err)
 	}
 
-	bot := &Bot{b: tb, deps: deps, ownerID: ownerID}
+	bot := &Bot{b: tb, deps: deps, ownerID: ownerID, weightJobs: make(chan weightJob)}
 	tb.Use(recoverMiddleware(deps.Logger))
 	tb.Use(privateChat)
 	bot.registerHandlers()
@@ -160,6 +163,11 @@ func (b *Bot) handleNutritionAnalysis(c tele.Context) error {
 }
 
 func (b *Bot) Start(ctx context.Context) {
+	adviceDone := make(chan struct{})
+	go func() {
+		defer close(adviceDone)
+		b.runWeightJobs(ctx)
+	}()
 	done := make(chan struct{})
 	go func() {
 		<-ctx.Done()
@@ -168,6 +176,7 @@ func (b *Bot) Start(ctx context.Context) {
 	}()
 	b.b.Start()
 	<-done
+	<-adviceDone
 }
 
 func (b *Bot) Stop() { b.b.Stop() }

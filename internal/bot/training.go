@@ -68,6 +68,9 @@ const (
 
 func (b *Bot) registerTrainingHandlers() {
 	currentCard := b.trainingCardMiddleware()
+	b.b.Handle(&tele.Btn{Unique: weightPick}, b.handleWeightPicker, b.ownerOnly, currentCard)
+	b.b.Handle(&tele.Btn{Unique: weightTemplate}, b.handleWeightRequest, b.ownerOnly, currentCard)
+	b.b.Handle(&tele.Btn{Unique: weightActive}, b.handleWeightRequest, b.ownerOnly, currentCard)
 	b.b.Handle(&tele.Btn{Unique: trainingCallbackHome}, b.handleTrainingHome, currentCard)
 	b.b.Handle(&tele.Btn{Unique: trainingCallbackStart}, b.handleTrainingStart, currentCard)
 	b.b.Handle(&tele.Btn{Unique: trainingCallbackStartPlan}, b.handleTrainingPlanWorkouts, currentCard)
@@ -1172,6 +1175,13 @@ func (b *Bot) showTrainingHome(ctx context.Context, c tele.Context, ownerID int6
 	} else {
 		rows = append(rows, markup.Row(markup.Data("▶️ Начать тренировку", trainingCallbackStart)))
 	}
+	if b.deps.WeightReport != nil && ownerID == b.ownerID {
+		if activeErr == nil {
+			rows = append(rows, markup.Row(markup.Data(weightButton, weightActive, strconv.FormatInt(active.ID, 10))))
+		} else if len(programs) > 0 {
+			rows = append(rows, markup.Row(markup.Data(weightButton, weightPick)))
+		}
+	}
 	rows = append(rows,
 		markup.Row(
 			markup.Data("📚 Программы", trainingCallbackPrograms),
@@ -1225,6 +1235,9 @@ func (b *Bot) showActiveTraining(ctx context.Context, c tele.Context, session tr
 				markup.Data("✏️ Исправить", trainingCallbackEdit, sessionID),
 			),
 		)
+		if b.deps.WeightReport != nil && session.OwnerID == b.ownerID {
+			rows = append(rows, markup.Row(markup.Data(weightButton, weightActive, sessionID)))
+		}
 		if hasAnotherUnfinishedExercise(session, exercise.ID) {
 			rows = append(rows, markup.Row(markup.Data("🔀 Изменить порядок", trainingCallbackReorder)))
 		}

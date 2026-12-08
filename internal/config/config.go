@@ -37,6 +37,9 @@ type Config struct {
 	DashboardToken   string `env:"FITLOG_DASHBOARD_TOKEN"`
 	DashboardOwnerID int64  `env:"FITLOG_DASHBOARD_OWNER_ID"`
 
+	ChatGPTCredentials string `env:"FITLOG_CHATGPT_CREDENTIALS"`
+	ChatGPTModel       string `env:"FITLOG_CHATGPT_MODEL"`
+
 	MCPEnabled            bool     `env:"FITLOG_MCP_ENABLED" envDefault:"false"`
 	MCPAllowWrites        bool     `env:"FITLOG_MCP_ALLOW_WRITES" envDefault:"false"`
 	MCPClientID           string   `env:"FITLOG_MCP_CLIENT_ID" envDefault:"fitlog-chatgpt"`

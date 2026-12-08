@@ -87,10 +87,10 @@ func TestPrivateBotRoutes(t *testing.T) {
 	for _, text := range []string{HealthButton, NutritionButton, ArticleButton, "/info 2026-11-29", "/health_summary", "/nutrition_analysis", "/connect_fatsecret"} {
 		send(43, text, guest)
 	}
-	for _, cb := range []string{trainingCallbackPublish, trainingCallbackPublishChannel} {
+	for _, cb := range []string{trainingCallbackPublish, trainingCallbackPublishChannel, "weight_pick", "weight_template", "weight_active"} {
 		tb.ProcessUpdate(tele.Update{Callback: &tele.Callback{ID: "cb", Sender: &tele.User{ID: 43}, Message: &tele.Message{ID: 1, Chat: guest}, Data: "\f" + cb + "|1"}})
 	}
-	require.Len(t, replies, 9)
+	require.Len(t, replies, 12)
 	for _, reply := range replies {
 		require.Equal(t, "Этот раздел доступен только владельцу.", reply)
 	}
