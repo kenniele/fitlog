@@ -23,6 +23,7 @@ const (
 	trainingCallbackStartPlan               = "training_start_plan"
 	trainingCallbackEditPlan                = "training_edit_plan"
 	trainingCallbackContinue                = "training_continue"
+	trainingCallbackMore                    = "training_more"
 	trainingCallbackProgram                 = "training_program"
 	trainingCallbackAddSet                  = "training_add_set"
 	trainingCallbackAddWarmup               = "training_add_warmup"
@@ -76,6 +77,7 @@ func (b *Bot) registerTrainingHandlers() {
 	b.b.Handle(&tele.Btn{Unique: trainingCallbackStartPlan}, b.handleTrainingPlanWorkouts, currentCard)
 	b.b.Handle(&tele.Btn{Unique: trainingCallbackEditPlan}, b.handleTrainingPlanWorkouts, currentCard)
 	b.b.Handle(&tele.Btn{Unique: trainingCallbackContinue}, b.handleTrainingContinue, currentCard)
+	b.b.Handle(&tele.Btn{Unique: trainingCallbackMore}, b.handleTrainingMore, currentCard)
 	b.b.Handle(&tele.Btn{Unique: trainingCallbackProgram}, b.handleTrainingProgram, currentCard)
 	b.b.Handle(&tele.Btn{Unique: trainingCallbackAddSet}, b.handleTrainingAddSet, currentCard)
 	b.b.Handle(&tele.Btn{Unique: trainingCallbackAddWarmup}, b.handleTrainingAddWarmup, currentCard)
@@ -298,7 +300,7 @@ func (b *Bot) handleTrainingCancelSet(c tele.Context) error {
 	if err := b.deps.Training.ClearInput(ctx, ownerID); err != nil {
 		return b.showTrainingFailure(ctx, c, ownerID, err)
 	}
-	return b.showActiveTraining(ctx, c, session, "Обычный подход не сохранён")
+	return b.showActiveTraining(ctx, c, session, "Ввод отменён.")
 }
 
 func (b *Bot) showTrainingAfterProgress(ctx context.Context, c tele.Context, session training.Session) error {
@@ -1182,15 +1184,10 @@ func (b *Bot) showTrainingHome(ctx context.Context, c tele.Context, ownerID int6
 			rows = append(rows, markup.Row(markup.Data(weightButton, weightPick)))
 		}
 	}
-	rows = append(rows,
-		markup.Row(
-			markup.Data("📚 Программы", trainingCallbackPrograms),
-			markup.Data("🏷 Упражнения", trainingCallbackExercises),
-		),
-		markup.Row(markup.Data("📎 Импорт", trainingCallbackImport)),
-		markup.Row(markup.Data("🕘 История", trainingCallbackHistory)),
-		markup.Row(markup.Data("📤 Экспорт тренировок", trainingCallbackExport)),
-	)
+	rows = append(rows, markup.Row(
+		markup.Data("📚 Программы", trainingCallbackPrograms),
+		markup.Data("🕘 История", trainingCallbackHistory),
+	))
 	markup.Inline(rows...)
 	return b.editTrainingCard(ctx, c, ownerID, text.String(), markup)
 }
@@ -1206,13 +1203,12 @@ func (b *Bot) showActiveTraining(ctx context.Context, c tele.Context, session tr
 		previous = nil
 	}
 	exerciseID := strconv.FormatInt(exercise.ID, 10)
-	sessionID := strconv.FormatInt(session.ID, 10)
 	markup := &tele.ReplyMarkup{}
 	state, stateErr := b.deps.Training.State(ctx, session.OwnerID)
 	if stateErr != nil {
 		return b.showTrainingFailure(ctx, c, session.OwnerID, stateErr)
 	}
-	rows := make([]tele.Row, 0, 7)
+	rows := make([]tele.Row, 0, 3)
 	if state.Mode == training.InputRIR && state.PendingSet != nil {
 		rows = append(rows,
 			markup.Row(
@@ -1226,33 +1222,67 @@ func (b *Bot) showActiveTraining(ctx context.Context, c tele.Context, session tr
 			),
 			markup.Row(markup.Data("Отмена", trainingCallbackCancelSet, exerciseID)),
 		)
+	} else if state.Mode == training.InputSet || state.Mode == training.InputWarmup || state.Mode == training.InputNote {
+		rows = append(rows, markup.Row(markup.Data("Отмена", trainingCallbackCancelSet, exerciseID)))
 	} else {
 		rows = append(rows,
-			markup.Row(markup.Data("➕ Разминочный подход", trainingCallbackAddWarmup, exerciseID)),
-			markup.Row(markup.Data("➕ Обычный подход", trainingCallbackAddSet, exerciseID)),
 			markup.Row(
-				markup.Data("📝 Заметка", trainingCallbackNote, exerciseID),
-				markup.Data("✏️ Исправить", trainingCallbackEdit, sessionID),
+				markup.Data("➕ Рабочий подход", trainingCallbackAddSet, exerciseID),
+				markup.Data("Разминка", trainingCallbackAddWarmup, exerciseID),
 			),
+			markup.Row(markup.Data("✅ Завершить упражнение", trainingCallbackFinishExercise, exerciseID)),
+			markup.Row(markup.Data("Ещё действия", trainingCallbackMore, exerciseID)),
 		)
-		if b.deps.WeightReport != nil && session.OwnerID == b.ownerID {
-			rows = append(rows, markup.Row(markup.Data(weightButton, weightActive, sessionID)))
-		}
-		if hasAnotherUnfinishedExercise(session, exercise.ID) {
-			rows = append(rows, markup.Row(markup.Data("🔀 Изменить порядок", trainingCallbackReorder)))
-		}
-		if exercise.CanReplace() {
-			rows = append(rows, markup.Row(markup.Data(
-				"🔁 Заменить упражнение", trainingCallbackReplaceExercisePage, trainingPair(exercise.ID, 1),
-			)))
-		}
-		rows = append(rows, markup.Row(markup.Data("✅ Завершить упражнение", trainingCallbackFinishExercise, exerciseID)))
 	}
-	rows = append(rows, markup.Row(markup.Data("🗑 Удалить тренировку", trainingCallbackDelete, sessionID)))
 	markup.Inline(rows...)
 	return b.editTrainingCard(ctx, c, session.OwnerID,
 		training.FormatActiveCard(session, previous, b.deps.Location, prompt), markup,
 	)
+}
+
+func (b *Bot) handleTrainingMore(c tele.Context) error {
+	b.respond(c)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	ownerID := c.Sender().ID
+	session, current, err := b.trainingCallbackExercise(ctx, c, ownerID)
+	if errors.Is(err, training.ErrNoActiveSession) {
+		return b.showTrainingHome(ctx, c, ownerID, "Активной тренировки уже нет.")
+	}
+	if err != nil {
+		return b.showTrainingFailure(ctx, c, ownerID, err)
+	}
+	state, err := b.deps.Training.State(ctx, ownerID)
+	if err != nil {
+		return b.showTrainingFailure(ctx, c, ownerID, err)
+	}
+	if !current || state.Mode != training.InputNone {
+		return b.showActiveTraining(ctx, c, session, b.trainingPrompt(ctx, ownerID))
+	}
+	exercise := session.CurrentExercise()
+	exerciseID := strconv.FormatInt(exercise.ID, 10)
+	sessionID := strconv.FormatInt(session.ID, 10)
+	markup := &tele.ReplyMarkup{}
+	var rows []tele.Row
+	if b.deps.WeightReport != nil && ownerID == b.ownerID {
+		rows = append(rows, markup.Row(markup.Data(weightButton, weightActive, sessionID)))
+	}
+	rows = append(rows, markup.Row(
+		markup.Data("📝 Заметка", trainingCallbackNote, exerciseID),
+		markup.Data("✏️ Исправить", trainingCallbackEdit, sessionID),
+	))
+	if hasAnotherUnfinishedExercise(session, exercise.ID) {
+		rows = append(rows, markup.Row(markup.Data("🔀 Изменить порядок", trainingCallbackReorder)))
+	}
+	if exercise.CanReplace() {
+		rows = append(rows, markup.Row(markup.Data("🔁 Заменить упражнение", trainingCallbackReplaceExercisePage, trainingPair(exercise.ID, 1))))
+	}
+	rows = append(rows,
+		markup.Row(markup.Data("🗑 Удалить тренировку", trainingCallbackDelete, sessionID)),
+		markup.Row(markup.Data("‹ К упражнению", trainingCallbackContinue)),
+	)
+	markup.Inline(rows...)
+	return b.editTrainingCard(ctx, c, ownerID, "<b>"+html.EscapeString(exercise.Name)+"</b> · Ещё действия", markup)
 }
 
 func (b *Bot) showTrainingReorder(ctx context.Context, c tele.Context, session training.Session, notice string) error {
@@ -1469,7 +1499,7 @@ func (b *Bot) showTrainingExercises(
 		}
 		rows = append(rows, navigation)
 	}
-	rows = append(rows, markup.Row(markup.Data("‹ Назад", trainingCallbackHome)))
+	rows = append(rows, markup.Row(markup.Data("‹ К программам", trainingCallbackPrograms)))
 	markup.Inline(rows...)
 	return b.editTrainingCard(ctx, c, ownerID, text.String(), markup)
 }

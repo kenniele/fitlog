@@ -26,7 +26,7 @@ func (b *Bot) handleTrainingExport(c tele.Context) error {
 				markup.Data("📄 CSV", trainingCallbackExport, "csv"),
 				markup.Data("📦 JSON", trainingCallbackExport, "json"),
 			),
-			markup.Row(markup.Data("‹ В тренировки", trainingCallbackHome)),
+			markup.Row(markup.Data("‹ К истории", trainingCallbackHistory)),
 		)
 		return b.editTrainingCard(ctx, c, ownerID,
 			"<b>📤 Экспорт тренировок</b>\n\nВсе твои тренировки за всё время, включая запланированные и незавершённые.\n\n"+

@@ -52,7 +52,10 @@ func trainingPlansCard(workouts []training.Program, editing bool) (string, *tele
 		text += "\n\nПока нет сохранённых программ. Создай программу через импорт."
 	}
 	if editing {
-		rows = append(rows, markup.Row(markup.Data("➕ Создать / обновить программу", trainingCallbackImport)))
+		rows = append(rows, markup.Row(
+			markup.Data("📎 Импорт", trainingCallbackImport),
+			markup.Data("🏷 Упражнения", trainingCallbackExercises),
+		))
 	}
 	rows = append(rows, markup.Row(markup.Data("‹ Назад", trainingCallbackHome)))
 	markup.Inline(rows...)

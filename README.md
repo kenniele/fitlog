@@ -164,7 +164,7 @@ limitations.
 
 ## Telegram weight advice
 
-In the owner's private chat, open **Тренировка 🏋️ → Подобрать веса на сегодня** and choose a workout, or tap the same button during an active session. FitLog sends a separate message with the starting weights and rep ranges. Connecting the owner’s ChatGPT plan lets the model also consider recent sleep, recovery and nutrition. If ChatGPT is unavailable, the bot shows the journal’s progression calculation. See [account setup and deployment](docs/weight-adviser.md).
+In the owner's private chat, open **Тренировка 🏋️ → Подобрать веса на сегодня** and choose a workout, or open **Ещё действия → Подобрать веса на сегодня** during an active session. FitLog sends a separate message with the starting weights and rep ranges. Connecting the owner’s ChatGPT plan lets the model also consider recent sleep, recovery and nutrition. If ChatGPT is unavailable, the bot shows the journal’s progression calculation. See [account setup and deployment](docs/weight-adviser.md).
 
 ## Telegram UI
 
@@ -207,7 +207,7 @@ the previous workout selection. Existing sessions retain their snapshots.
 Training history can be downloaded as CSV or JSON. In the Control Center,
 open **Тренировки → Экспорт** and choose the current date range or all time;
 the current training filters apply across every page. In Telegram, open
-**Тренировка 🏋️ → Экспорт тренировок → CSV / JSON** to receive all your sessions
+**Тренировка 🏋️ → История → Экспорт тренировок → CSV / JSON** to receive all your sessions
 as a document in your private chat. Both use the same export, including warm-up
 and drop sets, bodyweight, RIR, and notes; JSON also includes planned values.
 
@@ -218,7 +218,7 @@ Press **Тренировка 🏋️** to open a single control message. Inline 
 12Р -
 ```
 
-The first form records external weight; the dash records bodyweight. Letter case, decimal comma/dot, and the common hyphen/dash characters are normalized. The temporary input message is deleted after it is processed. Every active workout explicitly offers **Разминочный подход** and **Обычный подход**. A warm-up is saved immediately without RIR; an ordinary set is saved only after the required RIR button is selected. After the first ordinary set, sending only a repetition count reuses that exercise's latest actual weight in the current workout. The first ordinary set still requires the full form so the bot never invents a weight. There are no recommendation or predefined-set steps in the workout card. Only the explicit **Завершить упражнение** action advances the workout, and the card can move any later unfinished exercise before the current one without losing sets or notes.
+The first form records external weight; the dash records bodyweight. Letter case, decimal comma/dot, and the common hyphen/dash characters are normalized. The temporary input message is deleted after it is processed. Every active workout explicitly offers **Рабочий подход** and **Разминка**. A warm-up is saved immediately without RIR; an ordinary set is saved only after the required RIR button is selected. After the first ordinary set, sending only a repetition count reuses that exercise's latest actual weight in the current workout. The first ordinary set still requires the full form so the bot never invents a weight. There are no recommendation or predefined-set steps in the workout card. Only the explicit **Завершить упражнение** action advances the workout, and the card can move any later unfinished exercise before the current one without losing sets or notes.
 
 Before recording any sets for the current exercise, **Заменить упражнение** lets you choose another exercise from your catalog for this workout only. The program and previous workouts remain unchanged. Replacement clears the old exercise's prescription, recommendations, warm-up and untouched planned sets; enter the replacement's weights and repetitions manually. Recorded sets cannot be reassigned through this action.
 
