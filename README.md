@@ -164,7 +164,7 @@ limitations.
 
 ## Telegram weight advice
 
-In the owner's private chat, open **Тренировка 🏋️ → Подобрать веса на сегодня** and choose a workout, or open **Ещё действия → Подобрать веса на сегодня** during an active session. FitLog sends a separate message with the starting weights and rep ranges. Connecting the owner’s ChatGPT plan lets the model also consider recent sleep, recovery and nutrition. If ChatGPT is unavailable, the bot shows the journal’s progression calculation. See [account setup and deployment](docs/weight-adviser.md).
+In the owner's private chat, open **Тренировка 🏋️ → Подобрать веса на сегодня** and choose a workout, or open **Ещё действия → Подобрать веса на сегодня** during an active session. FitLog sends a separate message with one working weight, a set count and an exact rep target for each exercise. In an active session it shows the remaining sets. Pound stacks include the pin label and approximate kilograms. Connecting the owner’s ChatGPT plan lets the model also consider recent sleep, recovery and nutrition. If ChatGPT is unavailable, the bot shows the journal’s progression calculation. See [account setup and deployment](docs/weight-adviser.md).
 
 ## Telegram UI
 

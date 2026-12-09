@@ -164,6 +164,7 @@ type ProgramExercise struct {
 	ExerciseID   *int64
 	Position     int
 	Name         string
+	Equipment    string
 	Prescription ExercisePrescription
 }
 
@@ -250,6 +251,7 @@ type SessionExercise struct {
 	ExerciseID     *int64
 	Position       int
 	Name           string
+	Equipment      string
 	Note           string
 	Complete       bool
 	Sets           []WorkoutSet

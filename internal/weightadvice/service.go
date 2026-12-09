@@ -23,6 +23,9 @@ type Report struct {
 type Exercise struct {
 	Name                string   `json:"name"`
 	WeightKG            *float64 `json:"weight_kg"`
+	LighterKG           *float64 `json:"lighter_kg,omitempty"`
+	StackStepLB         int      `json:"stack_step_lb,omitempty"`
+	TargetReps          int      `json:"target_reps,omitempty"`
 	MinReps             int      `json:"min_reps,omitempty"`
 	MaxReps             int      `json:"max_reps,omitempty"`
 	WorkingSets         int      `json:"working_sets,omitempty"`
@@ -150,8 +153,10 @@ func (s *Service) fromTemplate(ctx context.Context, ownerID, id int64, today tim
 				return fmt.Errorf("recommend weight for %q: %w", item.Name, err)
 			}
 			ex.setPlan(rec)
+			ex.prescribe(item.Equipment, rec.Action)
 		} else {
 			ex.useLegacyWeight()
+			ex.prescribe(item.Equipment, progression.ActionKeep)
 		}
 		report.Exercises = append(report.Exercises, ex)
 	}
@@ -185,8 +190,10 @@ func (s *Service) fromSession(ctx context.Context, ownerID, id int64, loc *time.
 				ex.Reason = "Вес и повторы заданы тобой для этой тренировки."
 				ex.Bodyweight = item.Plan.WeightKG == nil
 			}
+			ex.prescribe(item.Equipment, item.Plan.Action)
 		} else {
 			ex.useLegacyWeight()
+			ex.prescribe(item.Equipment, progression.ActionKeep)
 		}
 		report.Exercises = append(report.Exercises, ex)
 	}
@@ -218,6 +225,8 @@ func (e *Exercise) setPlan(p training.Recommendation) {
 
 func (e *Exercise) useLegacyWeight() {
 	e.Reason = "В программе нет стартового веса, рабочих подходов в истории пока нет."
+	e.WorkingSets = max(1, len(e.PreviousWorkingSets))
+	e.MinReps, e.MaxReps = 8, 8
 	sets := e.PreviousWorkingSets
 	if len(e.CurrentWorkingSets) > 0 {
 		sets = e.CurrentWorkingSets

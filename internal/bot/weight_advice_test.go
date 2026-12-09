@@ -34,21 +34,21 @@ func (m *stubWeightModel) Advise(_ context.Context, _ string, input []byte) (str
 }
 
 func TestWeightAdviceAdjustsOneStepAndPreservesFallback(t *testing.T) {
-	kg := 60.0
-	report := weightadvice.Report{Workout: "День A", Exercises: []weightadvice.Exercise{{Name: "Жим", WeightKG: &kg, StepKG: 2.5, MinReps: 8, MaxReps: 10, Reason: "Расчёт по прошлой тренировке."}}}
-	model := &stubWeightModel{output: `[{"index":1,"action":"lighter","reason":"Учитываю сон и последние подходы."}]`}
+	kg, lighter := 60.0, 57.5
+	report := weightadvice.Report{Workout: "День A", Exercises: []weightadvice.Exercise{{Name: "Жим", WeightKG: &kg, StepKG: 2.5, LighterKG: &lighter, TargetReps: 8, WorkingSets: 3, MinReps: 8, MaxReps: 10, Reason: "Расчёт по прошлой тренировке."}}}
+	model := &stubWeightModel{output: `[{"index":1,"action":"lighter","reps":9,"reason":"Учитываю сон и последние подходы."}]`}
 	b := &Bot{deps: Deps{WeightModel: model, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}}
 	messages := b.weightAdviceMessages(t.Context(), report)
 	require.Len(t, messages, 1)
-	require.Contains(t, messages[0], "57.5 кг × 8–10")
+	require.Contains(t, messages[0], "57.5 кг · 3 подх. × 9 повт.")
 	require.Contains(t, messages[0], "Учитываю сон и последние подходы.")
 	require.JSONEq(t, string(mustReportJSON(t, report)), string(model.input))
 	require.Equal(t, 60.0, *report.Exercises[0].WeightKG)
 
-	for _, output := range []string{"[]", "broken", `[{"index":7,"action":"keep","reason":"ok"}]`, `[{"index":1,"action":"increase","reason":"ok"}]`} {
+	for _, output := range []string{"[]", "broken", `[{"index":1,"action":"keep","reps":15,"reason":"ok"}]`, `[{"index":1,"action":"keep","reason":"ok"}]`, `[{"index":7,"action":"keep","reason":"ok"}]`, `[{"index":1,"action":"increase","reason":"ok"}]`} {
 		model.output = output
 		got := b.weightAdviceMessages(t.Context(), report)
-		require.Contains(t, got[0], "60 кг × 8–10")
+		require.Contains(t, got[0], "60 кг · 3 подх. × 8 повт.")
 		require.Contains(t, got[0], report.Exercises[0].Reason)
 	}
 	model.err = chatgpt.ErrReconnect
@@ -129,7 +129,7 @@ func (r recordingReport) Build(_ context.Context, owner, template, active int64,
 	}
 	r.calls <- weightJob{templateID: template, activeID: active}
 	kg := 27.5
-	return weightadvice.Report{Workout: "День Б", Exercises: []weightadvice.Exercise{{Name: "Тяга", WeightKG: &kg, MinReps: 8, MaxReps: 10}}}, nil
+	return weightadvice.Report{Workout: "День Б", Exercises: []weightadvice.Exercise{{Name: "Тяга", WeightKG: &kg, TargetReps: 8, WorkingSets: 3, MinReps: 8, MaxReps: 10}}}, nil
 }
 
 func TestWeightButtonRoutesDeliverAdviceOnlyForCurrentCard(t *testing.T) {
@@ -173,6 +173,25 @@ func TestWeightButtonRoutesDeliverAdviceOnlyForCurrentCard(t *testing.T) {
 		require.Len(t, b.weightJobs, 1)
 		b.sendWeightAdvice(t.Context(), <-b.weightJobs)
 		require.Equal(t, item.expected, <-source.calls)
-		require.Contains(t, <-sent, "Тяга — 27.5 кг × 8–10")
+		require.Contains(t, <-sent, "Тяга — 27.5 кг · 3 подх. × 8 повт.")
 	}
+}
+
+func TestWeightAdviceShowsPinAndRemainingWork(t *testing.T) {
+	kg := 77.0
+	ex := weightadvice.Exercise{Name: "Тяга блока", WeightKG: &kg, StackStepLB: 10, WorkingSets: 3, TargetReps: 12,
+		CurrentWorkingSets: []weightadvice.Set{{WeightKG: &kg, Reps: 12}},
+	}
+	require.Equal(t, "1. Тяга блока — 170 lb (≈ 77 кг) · 2 подх. × 12 повт.", formatWeightExercise(1, ex, weightDecision{}))
+}
+
+func TestModelCannotSpecifyAnAlternativePrescriptionInNumbers(t *testing.T) {
+	kg := 18.0
+	report := weightadvice.Report{Exercises: []weightadvice.Exercise{{Name: "Махи", WeightKG: &kg, WorkingSets: 3, TargetReps: 10, MinReps: 10, MaxReps: 15}}}
+	model := &stubWeightModel{output: `[{"index":1,"action":"keep","reps":12,"reason":"Возьми 17 кг на 10–15 повторений."}]`}
+	b := &Bot{deps: Deps{WeightModel: model}}
+	msg := b.weightAdviceMessages(t.Context(), report)
+	require.Contains(t, msg[0], "18 кг · 3 подх. × 12 повт.")
+	require.NotContains(t, msg[0], "17 кг")
+	require.NotContains(t, msg[0], "10–15")
 }

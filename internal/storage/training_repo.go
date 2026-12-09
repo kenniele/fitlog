@@ -128,7 +128,7 @@ func (r *TrainingRepo) ListPrograms(ctx context.Context, ownerID int64) ([]train
 	const q = `
 		SELECT template.id, template.owner_id, program.id, revision.id, revision.revision,
 		       template.name, program.name, template.external_id,
-		       exercise.id, exercise.exercise_id, exercise.position, exercise.name,
+		       exercise.id, exercise.exercise_id, exercise.position, exercise.name, COALESCE(catalog.equipment, ''),
 		       exercise.working_sets, exercise.min_reps, exercise.max_reps,
 		       exercise.target_rir::double precision,
 		       exercise.weight_step_kg::double precision,
@@ -148,6 +148,7 @@ func (r *TrainingRepo) ListPrograms(ctx context.Context, ownerID int64) ([]train
 		JOIN training_program_revisions revision ON revision.id = template.revision_id
 		JOIN training_programs program ON program.id = revision.program_id
 		LEFT JOIN workout_template_exercises exercise ON exercise.workout_template_id = template.id
+		LEFT JOIN training_exercises catalog ON catalog.id = exercise.exercise_id AND catalog.owner_id = template.owner_id
 		WHERE template.owner_id = $1 AND program.active_revision_id = template.revision_id
 		ORDER BY template.position, template.id, exercise.position`
 	rows, err := r.pool.Query(ctx, q, ownerID)
@@ -165,6 +166,7 @@ func (r *TrainingRepo) ListPrograms(ctx context.Context, ownerID int64) ([]train
 		var programExerciseID, exerciseID pgtype.Int8
 		var position pgtype.Int4
 		var exerciseName pgtype.Text
+		var equipment string
 		var workingSets, minReps, maxReps, restSeconds, afterSeconds pgtype.Int4
 		var targetRIR, weightStep, startingWeight pgtype.Float8
 		var progressionType pgtype.Text
@@ -172,7 +174,7 @@ func (r *TrainingRepo) ListPrograms(ctx context.Context, ownerID int64) ([]train
 		if err := rows.Scan(
 			&id, &rowOwnerID, &planID, &revisionID, &revisionNumber,
 			&name, &planName, &workoutKey,
-			&programExerciseID, &exerciseID, &position, &exerciseName,
+			&programExerciseID, &exerciseID, &position, &exerciseName, &equipment,
 			&workingSets, &minReps, &maxReps, &targetRIR, &weightStep, &startingWeight,
 			&restSeconds, &afterSeconds, &progressionType, &warmupJSON,
 		); err != nil {
@@ -189,7 +191,7 @@ func (r *TrainingRepo) ListPrograms(ctx context.Context, ownerID int64) ([]train
 		}
 		if exerciseName.Valid {
 			item := training.ProgramExercise{
-				ID: programExerciseID.Int64, Position: int(position.Int32), Name: exerciseName.String,
+				ID: programExerciseID.Int64, Position: int(position.Int32), Name: exerciseName.String, Equipment: equipment,
 			}
 			if exerciseID.Valid {
 				value := exerciseID.Int64
@@ -1657,7 +1659,7 @@ func (r *TrainingRepo) loadSession(ctx context.Context, db trainingQuerier, owne
 	}
 
 	const exercisesQuery = `
-		SELECT e.id, e.exercise_id, e.position, e.name, e.note, e.complete,
+		SELECT e.id, e.exercise_id, e.position, e.name, COALESCE(catalog.equipment, ''), e.note, e.complete,
 		       e.warmup_plan, e.recommendation, COALESCE(e.weight_step_kg, 0)::double precision,
 		       e.planned_weight_kg::double precision,
 		       e.planned_min_reps, e.planned_max_reps, e.planned_working_sets,
@@ -1668,10 +1670,11 @@ func (r *TrainingRepo) loadSession(ctx context.Context, db trainingQuerier, owne
 		       s.actual_weight_kg::double precision, s.actual_reps, s.actual_rir::double precision,
 		       s.started_at, s.completed_at, s.rest_until
 		FROM training_session_exercises e
+		LEFT JOIN training_exercises catalog ON catalog.id = e.exercise_id AND catalog.owner_id = $2
 		LEFT JOIN training_sets s ON s.session_exercise_id = e.id
 		WHERE e.session_id = $1
 		ORDER BY e.position, s.position`
-	rows, err := db.Query(ctx, exercisesQuery, sessionID)
+	rows, err := db.Query(ctx, exercisesQuery, sessionID, session.OwnerID)
 	if err != nil {
 		return training.Session{}, fmt.Errorf("select session exercises: %w", err)
 	}
@@ -1690,7 +1693,7 @@ func (r *TrainingRepo) loadSession(ctx context.Context, db trainingQuerier, owne
 		var setPlanMin, setPlanMax, actualReps pgtype.Int4
 		var startedAt, completedAt, setRestUntil pgtype.Timestamptz
 		if err := rows.Scan(
-			&exercise.ID, &exerciseID, &exercise.Position, &exercise.Name, &exercise.Note, &exercise.Complete,
+			&exercise.ID, &exerciseID, &exercise.Position, &exercise.Name, &exercise.Equipment, &exercise.Note, &exercise.Complete,
 			&warmupJSON, &recommendationJSON, &exercise.WeightStepKG,
 			&planWeight, &planMin, &planMax, &planSets, &planRIR, &planRest, &exercise.Overridden,
 			&setID, &setPosition, &setType,
