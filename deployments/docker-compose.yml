@@ -20,6 +20,7 @@ services:
       retries: 10
 
   app:
+    platform: linux/amd64
     # На сервере тянется готовый образ из GHCR (docker compose pull).
     # build: остаётся для локальной сборки (make docker-up) и сборки в CI.
     image: ghcr.io/kenniele/fitlog:latest
@@ -39,6 +40,7 @@ services:
       # The host path comes from .env; inside the container it is always /vault.
       OBSIDIAN_ARTICLES_PATH: /vault
     volumes:
+      - motion:/var/lib/fitlog/motion
       # Absolute OBSIDIAN_ARTICLES_PATH is recommended. The fallback expects
       # an obsidian/articles directory next to the fitlog repository.
       - ${OBSIDIAN_ARTICLES_PATH:-../../obsidian/articles}:/vault:ro
@@ -66,4 +68,6 @@ services:
       - "3000"
 
 volumes:
+  motion:
+    name: fitlog_motion
   fitlog_pgdata:

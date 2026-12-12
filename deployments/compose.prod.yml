@@ -38,6 +38,7 @@ services:
       postgres:
         condition: service_healthy
     volumes:
+      - motion:/var/lib/fitlog/motion
       - chatgpt:/var/lib/fitlog/chatgpt
     read_only: true
     tmpfs: [/tmp]
@@ -68,6 +69,8 @@ services:
     security_opt: [no-new-privileges:true]
 
 volumes:
+  motion:
+    name: fitlog_motion
   chatgpt:
     name: fitlog_chatgpt
   postgres:

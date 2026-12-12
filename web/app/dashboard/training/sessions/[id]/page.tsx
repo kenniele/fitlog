@@ -14,6 +14,7 @@ import { ErrorState, EmptyState, InlineError, PageSkeleton } from "@/components/
 import { WorkoutForm } from "@/components/forms/workout-form";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { formatDate, formatDuration, formatNumber, signedDelta } from "@/lib/format";
+import { isPulldown } from "@/components/motion/timeline";
 import { cn } from "@/lib/utils";
 
 function delta(current: number | null | undefined, previous: number | null | undefined, suffix = "") {
@@ -49,7 +50,7 @@ function ResultBlock({ title, result, previous }: { title: string; result: Exerc
   );
 }
 
-function ExerciseCard({ exercise, index }: { exercise: SessionExercise; index: number }) {
+function ExerciseCard({ exercise, index, date }: { exercise: SessionExercise; index: number; date: string }) {
   return (
     <Card className="overflow-hidden bg-transparent border-t border-line rounded-none">
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line p-4">
@@ -78,7 +79,7 @@ function ExerciseCard({ exercise, index }: { exercise: SessionExercise; index: n
                 <td className="p-3">{repsActualOrPlan(set.actual_reps ?? set.reps, set.planned_min_reps, set.planned_max_reps)}</td>
                 <td className="p-3">{actualOrPlan(set.actual_rir ?? set.rir, set.planned_rir)}</td>
                 <td className="p-3">{formatDuration(set.rest_seconds)}</td>
-                <td className="p-3"><Badge tone={set.completed || set.completed_at ? "good" : "neutral"}>{set.completed || set.completed_at ? "готов" : "не готов"}</Badge></td>
+                <td className="p-3"><Badge tone={set.completed || set.completed_at ? "good" : "neutral"}>{set.completed || set.completed_at ? "готов" : "не готов"}</Badge>{set.id && (set.completed || set.completed_at) && isPulldown(exercise.exercise_name ?? exercise.name ?? "") && <Link className="mt-2 block text-xs text-accent" href={{pathname:"/dashboard/motion-lab",query:{new:"1",set:String(set.id),date,...Object.fromEntries(Object.entries({weight:set.actual_weight_kg ?? set.weight_kg,reps:set.actual_reps ?? set.reps,rir:set.actual_rir ?? set.rir}).filter(([,v])=>v!=null))}}}>Разобрать технику</Link>}</td>
                 <td className="max-w-[260px] whitespace-normal break-words p-3" title={set.comment ?? set.notes ?? undefined}>{set.comment ?? set.notes ?? "Без данных"}</td>
               </tr>
             ))}</tbody>
@@ -115,7 +116,7 @@ export default function SessionPage({ params }: { params: Promise<{ id: string }
       <Link href="/dashboard/training" className="inline-flex items-center gap-2 text-sm text-muted hover:text-ink"><ArrowLeft className="size-4" />К тренировкам</Link>
       <PageHeader eyebrow={formatDate(session.date ?? session.started_at ?? session.scheduled_at)} title={session.template_name ?? session.plan_name ?? "Тренировка"} description={session.notes ?? "Без заметки"} actions={<><Button onClick={() => setEdit(true)}><Pencil className="size-4" />Редактировать</Button><Button variant="danger" onClick={() => setConfirm(true)}><Trash2 className="size-4" />Удалить</Button></>} />
       <dl className="metric-strip">{facts.map(([label, value]) => <div key={label}><dt className="text-xs text-muted">{label}</dt><dd className="mt-2 text-xl font-medium tabular-nums">{value}</dd></div>)}</dl>
-      <div className="space-y-4">{session.exercises?.length ? session.exercises.map((exercise, index) => <ExerciseCard key={exercise.id ?? index} exercise={exercise} index={index} />) : <Card><EmptyState title="Упражнений нет" /></Card>}</div>
+      <div className="space-y-4">{session.exercises?.length ? session.exercises.map((exercise, index) => <ExerciseCard key={exercise.id ?? index} exercise={exercise} index={index} date={session.actual_date ?? session.date ?? session.started_at ?? ""} />) : <Card><EmptyState title="Упражнений нет" /></Card>}</div>
       <InlineError error={remove.error} />
       <WorkoutForm open={edit} onOpenChange={setEdit} session={session} />
       <ConfirmDialog open={confirm} onOpenChange={setConfirm} title="Удалить тренировку?" description="Все упражнения и подходы этой сессии будут удалены." onConfirm={() => remove.mutate()} busy={remove.isPending} error={remove.error} />

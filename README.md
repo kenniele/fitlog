@@ -2,6 +2,10 @@
 
 Personal Telegram assistant that pulls fitness data from **Whoop**, nutrition data from **FatSecret**, logs strength workouts, and publishes a random Markdown article from an **Obsidian** folder. Anyone can keep a personal workout journal and connect Apple Health in a private chat. WHOOP reports, nutrition and channel publishing are restricted to the owner’s Telegram ID. The server refreshes provider-backed dashboard data at startup and then on a configurable interval.
 
+## Motion Lab
+
+The dashboard includes a private tracker for wide-grip lat pulldowns, synchronized video, Kinetic anatomy and optional evidence-linked reports. [Setup, verification and deployment](docs/motion-lab.md)
+
 ## Stack
 
 - Go 1.25.7+

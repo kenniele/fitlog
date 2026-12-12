@@ -15,3 +15,10 @@ deployments/Caddyfile
 web/node_modules
 web/.next
 web/coverage
+
+.motion-lab
+.venv-motion
+**/__pycache__
+outputs
+.codex-qa
+.impeccable

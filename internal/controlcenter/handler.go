@@ -58,7 +58,10 @@ func (h *apiHandler) routes() http.Handler {
 
 	router.Group(func(protected chi.Router) {
 		protected.Use(h.requireSession)
-		protected.Use(h.useUserLocation)
+		if h.service.motion != nil {
+			protected.Mount("/motion-lab", h.service.motion.Handler(h.auth.ownerID))
+		}
+		protected = protected.With(h.useUserLocation)
 		protected.Post("/auth/widget-token", h.createWidgetToken)
 
 		protected.Get("/dashboard/overview", h.overview)

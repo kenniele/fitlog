@@ -39,30 +39,59 @@ func New(credentialsPath, model string, ownerID int64) *Client {
 
 // Advise only returns text after the server affirms completion. It does not retry billed requests.
 func (c *Client) Advise(ctx context.Context, instructions string, input []byte) (string, error) {
+	model, err := c.Model(ctx)
+	if err != nil {
+		return "", err
+	}
+	response, err := c.Respond(ctx, model, instructions, string(input), nil)
+	return response.Text, err
+}
+
+// Model selects a model from the owner's configuration or their visible catalog.
+func (c *Client) Model(ctx context.Context) (string, error) {
+	if c.model != "" {
+		return c.model, nil
+	}
 	token, err := c.accessToken(ctx)
 	if err != nil {
 		return "", err
 	}
-	model := c.model
-	if model == "" {
-		model, err = c.defaultModel(ctx, token)
-		if err != nil {
-			return "", err
-		}
-	}
-	body, err := json.Marshal(map[string]any{
-		"model": model, "store": false, "stream": true, "instructions": instructions,
-		"input": []map[string]string{{"role": "user", "content": string(input)}},
-	})
+	return c.defaultModel(ctx, token)
+}
+
+type Response struct {
+	Text  string
+	Model string
+	Usage json.RawMessage
+}
+
+// Respond uses the same owner-bound grant for plain advice and structured multimodal reports.
+func (c *Client) Respond(ctx context.Context, model, instructions string, content any, textConfig json.RawMessage) (Response, error) {
+	token, err := c.accessToken(ctx)
 	if err != nil {
-		return "", err
+		return Response{}, err
+	}
+	request := map[string]any{
+		"model": model, "store": false, "stream": true, "instructions": instructions,
+		"input": []map[string]any{{"role": "user", "content": content}},
+	}
+	if len(textConfig) > 0 {
+		request["text"] = textConfig
+	}
+	body, err := json.Marshal(request)
+	if err != nil {
+		return Response{}, err
 	}
 	resp, err := c.apiRequest(ctx, http.MethodPost, "/responses", token, bytes.NewReader(body))
 	if err != nil {
-		return "", err
+		return Response{}, err
 	}
 	defer resp.Body.Close()
-	return streamText(resp.Body)
+	response, err := readResponse(resp.Body)
+	if err == nil && response.Model == "" {
+		response.Model = model
+	}
+	return response, err
 }
 
 func (c *Client) defaultModel(ctx context.Context, token string) (string, error) {
@@ -109,7 +138,7 @@ func (c *Client) apiRequest(ctx context.Context, method, path, token string, bod
 	return resp, nil
 }
 
-func streamText(r io.Reader) (string, error) {
+func readResponse(r io.Reader) (Response, error) {
 	var out strings.Builder
 	scanner := bufio.NewScanner(io.LimitReader(r, 4<<20))
 	scanner.Buffer(make([]byte, 4096), 1<<20)
@@ -118,29 +147,35 @@ func streamText(r io.Reader) (string, error) {
 		if !ok {
 			continue
 		}
-		var event struct{ Type, Delta string }
+		var event struct {
+			Type, Delta string
+			Response    struct {
+				Model string
+				Usage json.RawMessage
+			}
+		}
 		if err := json.Unmarshal([]byte(data), &event); err != nil {
-			return "", errors.New("invalid ChatGPT response event")
+			return Response{}, errors.New("invalid ChatGPT response event")
 		}
 		switch event.Type {
 		case "response.output_text.delta":
 			if out.Len()+len(event.Delta) > 64<<10 {
-				return "", errors.New("ChatGPT answer too long")
+				return Response{}, errors.New("ChatGPT answer too long")
 			}
 			out.WriteString(event.Delta)
 		case "response.completed":
 			if strings.TrimSpace(out.String()) == "" {
-				return "", errors.New("empty ChatGPT answer")
+				return Response{}, errors.New("empty ChatGPT answer")
 			}
-			return out.String(), nil
+			return Response{Text: out.String(), Model: event.Response.Model, Usage: event.Response.Usage}, nil
 		case "response.failed", "response.incomplete", "error", "response.refusal.delta":
-			return "", errors.New("ChatGPT could not complete the answer")
+			return Response{}, errors.New("ChatGPT could not complete the answer")
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return "", fmt.Errorf("read ChatGPT stream: %w", err)
+		return Response{}, fmt.Errorf("read ChatGPT stream: %w", err)
 	}
-	return "", errors.New("ChatGPT stream ended before completion")
+	return Response{}, errors.New("ChatGPT stream ended before completion")
 }
 
 // The token endpoint may return a string in error; Responses uses an error object.

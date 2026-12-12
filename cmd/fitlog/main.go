@@ -22,6 +22,8 @@ import (
 	"fitlog/internal/fatsecret"
 	"fitlog/internal/mcpauth"
 	"fitlog/internal/mcpserver"
+	"fitlog/internal/motionlab"
+	"fitlog/internal/motionreport"
 	"fitlog/internal/observability"
 	"fitlog/internal/obsidian"
 	"fitlog/internal/providersync"
@@ -231,8 +233,11 @@ func run(parent context.Context) error {
 		Location:          loc,
 		Logger:            logger,
 	}
+	var motionReporter motionlab.ReportFunc
 	if cfg.ChatGPTCredentials != "" {
-		deps.WeightModel = chatgpt.New(cfg.ChatGPTCredentials, cfg.ChatGPTModel, ownerID)
+		plan := chatgpt.New(cfg.ChatGPTCredentials, cfg.ChatGPTModel, ownerID)
+		deps.WeightModel = plan
+		motionReporter = (motionreport.Generator{OwnerID: ownerID, Plan: plan}).Generate
 	}
 	if mcpAuth != nil {
 		deps.MCP = mcpAuth
@@ -246,8 +251,18 @@ func run(parent context.Context) error {
 	// HTTP server (OAuth callback + healthz). Bot doubles as Notifier.
 	cb := server.NewCallbackHandler(oauthCfg, states, tokenStore, tb, logger)
 	articleHandler := obsidian.NewHandler(articleReports, logger)
+	var motion *motionlab.Service
+	var motionDone chan struct{}
+	if root := os.Getenv("MOTION_LAB_ROOT"); root != "" {
+		motion, err = motionlab.New(pool, root, motionReporter)
+		if err != nil {
+			return fmt.Errorf("motion lab: %w", err)
+		}
+		motionDone = make(chan struct{})
+		go func() { defer close(motionDone); motion.Run(ctx) }()
+	}
 	controlCenterAPI := controlcenter.NewHandler(
-		controlCenterRepo, ownerID, cfg.DashboardToken, loc, controlcenter.WithEstimatedTDEE(cfg.NutritionEstimatedTDEE), controlcenter.WithAppleHealth(appleHealth),
+		controlCenterRepo, ownerID, cfg.DashboardToken, loc, controlcenter.WithEstimatedTDEE(cfg.NutritionEstimatedTDEE), controlcenter.WithAppleHealth(appleHealth), controlcenter.WithMotionLab(motion),
 	)
 	httpSrv := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -296,6 +311,9 @@ func run(parent context.Context) error {
 	// Bot stops on ctx cancel; wait for it.
 	<-botDone
 	<-providerSyncDone
+	if motionDone != nil {
+		<-motionDone
+	}
 
 	// HTTP graceful shutdown.
 	// Graceful shutdown needs a fresh ctx: the parent is already cancelled here.

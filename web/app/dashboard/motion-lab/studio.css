@@ -1,0 +1,489 @@
+.ml-page {
+  display: grid;
+  gap: 1.6rem;
+  min-width: 0;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.ml-page h2 {
+  font-size: 1.15rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.ml-page h3 {
+  font-weight: 550;
+}
+.ml-page small,
+.ml-method,
+.ml-history p,
+.ml-form small,
+.ml-edit p {
+  color: var(--text-secondary);
+}
+.ml-back,
+.ml-actions,
+.ml-controls,
+.ml-legend,
+.ml-edit-row,
+.ml-jobs {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+.ml-back {
+  font-size: 0.875rem;
+  width: fit-content;
+  color: var(--text-secondary);
+}
+.ml-history,
+.ml-method,
+.ml-edit {
+  padding: 1.25rem 0;
+  border-top: 1px solid var(--border);
+}
+.ml-history > p,
+.ml-method p,
+.ml-edit > form,
+.ml-edit p {
+  margin: 0.8rem 0;
+}
+.ml-history-row,
+.ml-reference {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  text-align: left;
+  padding: 1.25rem 0;
+  border-bottom: 1px solid var(--border);
+}
+.ml-history-row > span,
+.ml-reference > span {
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 0.85rem;
+}
+.ml-history-row small,
+.ml-reference small,
+.ml-summary span,
+.ml-jobs span {
+  display: block;
+  margin-top: 0.25rem;
+}
+.ml-reference {
+  border: 1px solid var(--border);
+  border-radius: 0.7rem;
+  padding: 1rem 1.2rem;
+  background: var(--surface-2);
+}
+.ml-method summary,
+.ml-edit summary,
+.ml-form summary {
+  cursor: pointer;
+  font-weight: 550;
+}
+.ml-method a,
+.ml-form small button,
+.ml-report button,
+.ml-edit-row button,
+.ml-picker button {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.ml-form {
+  max-width: 48rem;
+  display: grid;
+  gap: 0.6rem;
+}
+.ml-form fieldset,
+.ml-edit form,
+.ml-picker {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+.ml-form fieldset {
+  margin-top: 0.7rem;
+}
+.ml-form label,
+.ml-edit-row label,
+.ml-picker label {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  font-weight: 500;
+  min-width: 0;
+}
+.ml-form input:not([type="checkbox"]),
+.ml-form select,
+.ml-edit input,
+.ml-picker select {
+  width: 100%;
+  padding: 0.55rem 0.65rem;
+  background: var(--surface-2);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+  border-radius: 0.45rem;
+  min-height: 42px;
+}
+.ml-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.8rem;
+}
+.ml-form label.ml-check,
+.ml-tools label {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+}
+.ml-form button[type="submit"] {
+  justify-self: start;
+}
+.ml-preview > div {
+  position: relative;
+  width: fit-content;
+  max-width: 100%;
+}
+.ml-preview video,
+.ml-proxy {
+  max-height: 23rem;
+  max-width: 100%;
+  border-radius: 0.4rem;
+}
+.ml-select-person {
+  position: absolute;
+  inset: 0;
+  cursor: crosshair;
+}
+.ml-select-person span {
+  position: absolute;
+  display: block;
+  width: 16px;
+  height: 16px;
+  border: 2px solid #9af4d1;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 1px #111;
+}
+.ml-player {
+  min-width: 0;
+  background: #111719;
+  color: #e3edeb;
+  border: 1px solid #334143;
+  border-radius: 0.75rem;
+  overflow: hidden;
+}
+.ml-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.5fr) minmax(132px, 0.52fr);
+  background: #101618;
+}
+.ml-stage figure {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  margin: 0;
+  min-width: 0;
+  min-height: 0;
+}
+.ml-stage figcaption,
+.ml-readings h3 {
+  font-size: 0.75rem;
+  color: #bbc8c7;
+  letter-spacing: 0.025em;
+}
+.ml-stage figcaption {
+  position: absolute;
+  top: 0.7rem;
+  left: 0.8rem;
+  z-index: 1;
+  background: #131a1ccf;
+  padding: 0.2rem 0.5rem;
+  border-radius: 0.3rem;
+  pointer-events: none;
+}
+.ml-source > div,
+.ml-scene > div {
+  position: relative;
+  width: 100%;
+  height: clamp(320px, 44vh, 600px);
+  overflow: hidden;
+}
+.ml-source video,
+.ml-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.ml-scene {
+  border-inline: 1px solid #344142;
+}
+.ml-scene > div > p,
+.ml-scene > div > div > p {
+  padding: 3rem 1rem;
+  color: #a6b1af;
+}
+.ml-readings {
+  padding: 1.15rem 0.85rem;
+}
+.ml-readings > b {
+  display: block;
+  font-weight: 500;
+  font-size: clamp(2rem, 4vw, 4rem);
+  line-height: 1.15;
+  color: #a4f6da;
+}
+.ml-readings > b small {
+  font-size: 0.95rem;
+  color: #abb8b8;
+}
+.ml-readings > p {
+  color: #b6c8c9;
+  font-size: 0.9rem;
+}
+.ml-readings dl {
+  margin-top: 1.2rem;
+}
+.ml-readings dl > div {
+  margin-bottom: 0.65rem;
+}
+.ml-readings dt,
+.ml-summary span,
+.ml-legend small {
+  color: #abb9ba;
+  font-size: 0.72rem;
+}
+.ml-readings dd {
+  font-size: 0.95rem;
+}
+.ml-controls {
+  padding: 0.6rem 0.85rem;
+  gap: 0.35rem;
+  min-height: 52px;
+  border-block-start: 1px solid #334143;
+}
+.ml-controls button,
+.ml-controls select {
+  padding: 0.4rem 0.55rem;
+  border: 1px solid #3a474a;
+  border-radius: 0.4rem;
+  min-height: 34px;
+  background: #1a2226;
+  color: #e2ebec;
+  font-size: 0.8rem;
+}
+.ml-controls button[aria-pressed="true"],
+.ml-controls .ml-play {
+  border-color: #79cbb6;
+  color: #b1ffe5;
+  background: #243d37;
+}
+.ml-controls button svg {
+  width: 1rem;
+  height: 1rem;
+}
+.ml-controls button:disabled {
+  opacity: 0.45;
+}
+.ml-time {
+  font:
+    500 0.8rem ui-monospace,
+    monospace;
+  min-width: 8rem;
+  margin-inline: 0.4rem;
+}
+.ml-scrub {
+  padding: 0.55rem 1rem 1rem;
+}
+.ml-phases {
+  height: 1.35rem;
+  position: relative;
+}
+.ml-phases button {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  font:
+    500 0.65rem ui-monospace,
+    monospace;
+  border-right: 1px solid #0e1719;
+  overflow: hidden;
+}
+.ml-scrub > input {
+  display: block;
+  width: 100%;
+  margin: 0.3rem 0;
+  accent-color: #92ebd0;
+}
+.ml-scrub > svg {
+  width: 100%;
+  height: 76px;
+  background: #0d1315;
+  cursor: crosshair;
+}
+.ml-legend {
+  gap: 0.8rem;
+  font-size: 0.73rem;
+  color: #86edd1;
+}
+.ml-legend span:nth-child(2) {
+  color: #79b9ff;
+}
+.ml-legend span:nth-child(3) {
+  color: #bca7fe;
+}
+.ml-tools > div {
+  display: flex;
+  gap: 0.2rem;
+}
+.ml-tools label {
+  font-size: 0.77rem;
+  margin-left: 0.4rem;
+}
+.ml-page input[type="checkbox"] {
+  accent-color: #5eac94;
+}
+.ml-note,
+.ml-player > .ml-method,
+.ml-report {
+  padding: 0.9rem 1rem;
+  font-size: 0.875rem;
+}
+.ml-player .ml-method,
+.ml-player .ml-method small,
+.ml-report small {
+  color: #b5c2c3;
+}
+.ml-summary,
+.ml-jobs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 1px;
+  background: #354244;
+}
+.ml-summary > div {
+  padding: 0.8rem 1rem;
+  background: #182023;
+}
+.ml-summary strong {
+  font-weight: 500;
+  font-size: 1.25rem;
+}
+.ml-jobs {
+  background: var(--border);
+  border: 1px solid var(--border);
+}
+.ml-jobs > div {
+  padding: 0.6rem 0.8rem;
+  background: var(--surface-2);
+  min-height: 100%;
+}
+.ml-jobs strong,
+.ml-jobs span,
+.ml-jobs small {
+  font-size: 0.8rem;
+}
+.ml-report {
+  display: grid;
+  gap: 0.7rem;
+}
+.ml-report li {
+  list-style: disc;
+  margin-left: 1rem;
+}
+.ml-edit-row {
+  align-items: end;
+}
+.ml-edit-row label {
+  flex: 1;
+  min-width: 68px;
+}
+.ml-edit .ml-picker {
+  margin-block: 0.8rem;
+  max-width: 32rem;
+}
+@media (max-width: 850px) {
+  .ml-stage {
+    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.2fr);
+  }
+  .ml-readings {
+    grid-column: 1/-1;
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+  }
+  .ml-readings dl {
+    display: flex;
+    gap: 0.8rem;
+    flex-wrap: wrap;
+    margin: 0;
+  }
+  .ml-readings dl > div {
+    margin: 0;
+  }
+  .ml-readings > b {
+    font-size: 1.6rem;
+  }
+}
+@media (max-width: 580px) {
+  .ml-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ml-stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ml-source > div {
+    height: 260px;
+  }
+  .ml-scene > div {
+    height: 360px;
+  }
+  .ml-scene {
+    border: 0;
+    border-top: 1px solid #344142;
+  }
+  .ml-controls button,
+  .ml-controls select {
+    min-height: 40px;
+  }
+  .ml-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ml-time {
+    min-width: auto;
+  }
+  .ml-reference > span {
+    display: none;
+  }
+}
+
+.ml-preview video {
+  display: block;
+}
+.ml-preview small {
+  display: block;
+}
+.ml-preview small button {
+  margin-left: 0.5rem;
+}
+
+.ml-history-row img {
+  width: 3rem;
+  height: 4rem;
+  border-radius: 0.3rem;
+  object-fit: cover;
+}
+.ml-page {
+  grid-template-columns: minmax(0, 1fr);
+}
+.ml-jobs > div,
+.ml-jobs small,
+.ml-readings dd,
+.ml-report small {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

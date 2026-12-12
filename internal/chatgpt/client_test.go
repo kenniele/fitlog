@@ -76,11 +76,11 @@ func TestAdviseRenewsOnceAndUsesCatalog(t *testing.T) {
 func TestStreamFailsClosed(t *testing.T) {
 	partial := "data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial\"}\n\n"
 	for _, suffix := range []string{"", "data: [DONE]\n\n", "data: {\"type\":\"response.failed\"}\n\n", "data: {\"type\":\"response.incomplete\"}\n\n", "data: not-json\n\n"} {
-		out, err := streamText(strings.NewReader(partial + suffix))
+		out, err := readResponse(strings.NewReader(partial + suffix))
 		require.Error(t, err)
 		require.Empty(t, out)
 	}
-	_, err := streamText(io.LimitReader(strings.NewReader(""), 0))
+	_, err := readResponse(io.LimitReader(strings.NewReader(""), 0))
 	require.Error(t, err)
 }
 
@@ -150,4 +150,31 @@ func TestOwnerMismatchStopsBeforeHTTP(t *testing.T) {
 	c.http = nil // Any call would spend the original owner's allowance.
 	_, err := c.Advise(context.Background(), "test", nil)
 	require.ErrorIs(t, err, ErrReconnect)
+}
+
+func TestPlanStructuredReport(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "credentials.json")
+	require.NoError(t, saveCredentials(path, credentials{TelegramOwner: 123, ClientID: "app", Subject: "owner", AccessToken: "test-access", RefreshToken: "rotating", Scope: []string{"resource.invoke", "chatgpt.tokens.use.direct"}, ExpiresAt: time.Now().Add(time.Hour)}))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "Bearer test-access", r.Header.Get("Authorization"))
+		var body map[string]any
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		require.Equal(t, true, body["stream"])
+		require.Equal(t, false, body["store"])
+		require.NotContains(t, body, "max_output_tokens")
+		require.Equal(t, "test-model", body["model"])
+		encoded, err := json.Marshal(body)
+		require.NoError(t, err)
+		require.Contains(t, string(encoded), "input_image")
+		require.Contains(t, string(encoded), "json_schema")
+		fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"{}\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"model\":\"served-model\",\"usage\":{\"output_tokens\":2}}}\n\n")
+	}))
+	defer server.Close()
+	client := New(path, "test-model", 123)
+	client.api = server.URL
+	response, err := client.Respond(t.Context(), "test-model", "report", []map[string]string{{"type": "input_image", "image_url": "data:image/jpeg;base64,AA=="}}, json.RawMessage(`{"format":{"type":"json_schema"}}`))
+	require.NoError(t, err)
+	require.Equal(t, "{}", response.Text)
+	require.Equal(t, "served-model", response.Model)
+	require.JSONEq(t, `{"output_tokens":2}`, string(response.Usage))
 }

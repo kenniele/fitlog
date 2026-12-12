@@ -9,9 +9,11 @@ import (
 	"time"
 
 	"fitlog/internal/applehealth"
+	"fitlog/internal/motionlab"
 )
 
 type Service struct {
+	motion        *motionlab.Service
 	appleHealth   *applehealth.Store
 	store         Store
 	ownerID       int64
@@ -21,6 +23,10 @@ type Service struct {
 }
 
 type ServiceOption func(*Service)
+
+func WithMotionLab(motion *motionlab.Service) ServiceOption {
+	return func(s *Service) { s.motion = motion }
+}
 
 func WithEstimatedTDEE(kcal float64) ServiceOption {
 	return func(s *Service) { s.estimatedTDEE = kcal }

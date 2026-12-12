@@ -24,3 +24,8 @@ coverage.*
 .vscode/
 *.swp
 .DS_Store
+
+# Motion Lab private runtime storage and local Python environments
+/.motion-lab/
+/.venv-motion/
+__pycache__/

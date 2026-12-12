@@ -38,6 +38,7 @@ The test suite covers missing-value formatting, API error/empty states, date-ran
 
 - `/dashboard` — overview and period comparison
 - `/dashboard/training` and `/dashboard/training/sessions/[id]`
+- `/dashboard/motion-lab` — private video analysis, Kinetic reference and reconstruction
 - `/dashboard/recovery`, `/dashboard/nutrition`, `/dashboard/body`
 - `/dashboard/analytics`, `/dashboard/plans`, `/dashboard/imports`, `/dashboard/settings`
 - `/dashboard/login`
