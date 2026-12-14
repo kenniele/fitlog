@@ -73,7 +73,10 @@ activate() {
   # Resolve to this host's proxy: public DNS alone could still hit the old VPS.
   local -a proxy=(curl --resolve "$host:443:127.0.0.1" --max-time 15)
   "${proxy[@]}" -fsS "$public_url/healthz" >/dev/null || return 1
-  "${proxy[@]}" -fsS "$public_url/" >/dev/null || return 1
+  # Older rollback bundles have no web healthcheck. Caddy can return 502
+  # until Next.js starts listening even when the API is already healthy.
+  "${proxy[@]}" -fsS --retry 10 --retry-delay 2 --retry-max-time 35 "$public_url/" >/dev/null || return 1
+  "${proxy[@]}" -fsS "$public_url/dashboard/login" >/dev/null || return 1
   "${proxy[@]}" -fsS "$public_url/.well-known/oauth-authorization-server" |
     python3 -c 'import json,sys;sys.exit(json.load(sys.stdin)["issuer"] != sys.argv[1])' "$public_url" || return 1
   status=$("${proxy[@]}" -sS -o /dev/null -w '%{http_code}' "$public_url/mcp") || return 1

@@ -56,6 +56,9 @@ if cmd=="docker":
             "web":{"image":web}}}))
 if cmd=="curl":
     if os.getenv("UNHEALTHY")==app:sys.exit(22)
+    if os.getenv("FAIL_STAGE")=="cold_web" and args[-1]=="https://fitlog.example/":
+        if "--retry" not in args or int(args[args.index("--retry")+1]) < 1:
+            sys.exit("HTTP 502: web not listening yet")
     if "authorization-server" in args[-1]:print(json.dumps({"issuer":"https://fitlog.example"}))
     elif "%{http_code}" in args:print("401",end="")
 ''')
@@ -98,6 +101,13 @@ if cmd=="curl":
         self.assertLess(next(i for i, a in enumerate(args) if a[-1]=="migrate"),
                         next(i for i, a in enumerate(args) if "up" in a and "app" in a))
         self.assertTrue(any("fitlog.example:443:127.0.0.1" in a for a in args))
+
+    def test_web_can_finish_starting_after_compose_returns(self):
+        self.history()
+        for refs in (NEW, ("--rollback",)):
+            result = self.exercise(refs, fail="cold_web")
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.starts, [NEW, CURRENT])
 
     def test_failed_migration_does_not_replace_app(self):
         result = self.exercise(fail="migrate")
