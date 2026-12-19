@@ -17,7 +17,7 @@ const setNames = { warmup: "Разминка", working: "Рабочий", drop: 
 type ExerciseSet = { type: keyof typeof setNames; weight_kg: Value; reps: Value; rir: Value };
 type Workout = { name: string; duration_seconds: Value; exercises: { name: string; sets: ExerciseSet[] }[] };
 type Day = { date: string; nutrition?: Nutrition; training?: Workout[]; recovery?: Recovery };
-type Report = { timezone: string; expires_at: string; days: Day[] };
+type Report = { timezone: string; today: string; all_history: boolean; expires_at: string | null; days: Day[] };
 const meals = { Breakfast: "Завтрак", Lunch: "Обед", Dinner: "Ужин", Other: "Перекусы" };
 type Food = Macros & { meal: keyof typeof meals; name: string; description: string; units: Value };
 type Activity = { date: string; name: string; duration_seconds: Value; strain: Value; average_hr_bpm: Value; distance_m: Value };
@@ -26,7 +26,9 @@ type Access = { token: string; revision: number; deny: () => void };
 
 // Each link owns its requests and results. Neither the token nor the report enters the dashboard cache.
 function useReportData<T>(path: string, access: Access) {
-  const [data, setData] = useState<T | "loading" | "error">("loading");
+  const [result, setResult] = useState<{ path: string; data: T | "error" }>();
+  // Hide the previous month immediately, even before the next request starts.
+  const data = result?.path === path ? result.data : "loading";
   const [pending, setPending] = useState(true);
   useEffect(() => {
     const controller = new AbortController();
@@ -35,18 +37,18 @@ function useReportData<T>(path: string, access: Access) {
     apiFetch<T>(path, {
       signal, credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
       headers: { Authorization: "Bearer " + access.token },
-    }).then((result) => {
-      if (!signal.aborted) setData(result);
+    }).then((data) => {
+      if (!signal.aborted) setResult({ path, data });
     }).catch((error) => {
       if (signal.aborted) return;
       if (error instanceof APIError && [401, 410].includes(error.status)) access.deny();
-      else setData("error");
+      else setResult({ path, data: "error" });
     }).finally(() => {
       if (!signal.aborted) setPending(false);
     });
     return () => controller.abort();
   }, [path, access]);
-  return { data, pending };
+  return { data, pending: pending || data === "loading" } as const;
 }
 
 export default function CoachPage() {
@@ -74,13 +76,26 @@ export default function CoachPage() {
   </main>;
 }
 
+function monthQuery(month: string) {
+  return month ? "?month=" + month : "";
+}
+
 function Journal({ token, deny }: { token: string; deny: () => void }) {
   const [revision, setRevision] = useState(0);
-  const [selected, setSelected] = useState("");
+  const [{ month, selected }, navigate] = useState({ month: "", selected: "" });
   const access = useMemo(() => ({ token, revision, deny }), [token, revision, deny]);
-  const { data: report, pending } = useReportData<Report>("/coach", access);
+  const { data: report, pending } = useReportData<Report>("/coach" + monthQuery(month), access);
   const refresh = useCallback(() => setRevision((n) => n + 1), []);
-  const expires = typeof report === "object" ? Date.parse(report.expires_at) : null;
+  const expires = typeof report === "object" && report.expires_at ? Date.parse(report.expires_at) : null;
+
+  function select(date: string) {
+    if (typeof report !== "object") return;
+    const target = date.slice(0, 7);
+    navigate({
+      month: report.all_history && target !== report.today.slice(0, 7) ? target : "",
+      selected: date === report.today ? "" : date,
+    });
+  }
 
   useEffect(() => {
     window.addEventListener("focus", refresh);
@@ -107,44 +122,90 @@ function Journal({ token, deny }: { token: string; deny: () => void }) {
       <button onClick={refresh} disabled={pending}><RefreshCw size={16} aria-hidden />{pending ? "Обновляем…" : "Обновить"}</button>
     </header>
     {report === "loading" ? <p role="status">Открываем отчёт…</p> :
-      report === "error" ? <p role="alert">Не удалось загрузить отчёт. Попробуйте обновить страницу.</p> :
-      !report.days.length ? <p>За этот период записей нет.</p> :
-      <ReportView report={report} access={access} selected={selected} select={setSelected} />}
+      report === "error" || !report.days.length ? <>
+        {report === "error" ? <p role="alert">Не удалось загрузить отчёт. Нажмите «Обновить», чтобы попробовать снова.</p> :
+          <p>За этот период записей нет.</p>}
+        {month && <button onClick={() => navigate({ month: "", selected: "" })}>Сегодня</button>}
+      </> :
+      <ReportView report={report} access={access} selected={selected} select={select} />}
   </>;
 }
 
 const dayFormat = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", timeZone: "UTC" });
+const monthFormat = new Intl.DateTimeFormat("ru-RU", { month: "long", year: "numeric", timeZone: "UTC" });
 const weekday = new Intl.DateTimeFormat("ru-RU", { weekday: "short", timeZone: "UTC" });
 const amount = (value: Value, unit: string) => formatNumber(value, { maximumFractionDigits: 2 }, " " + unit);
+
+const firstDate = "0001-01-01";
+
+// These are calendar dates in the owner's timezone. Use UTC arithmetic to avoid browser timezone and DST shifts.
+function shiftDate(date: string, step: number, unit: "day" | "month") {
+  const next = new Date(date);
+  if (unit === "month") {
+    const day = next.getUTCDate();
+    next.setUTCMonth(next.getUTCMonth() + step + 1, 0);
+    next.setUTCDate(Math.min(day, next.getUTCDate()));
+  } else {
+    next.setUTCDate(next.getUTCDate() + step);
+  }
+  return next.toISOString().slice(0, 10);
+}
+
+function ArchiveControls({ date, today, select }: { date: string; today: string; select: (date: string) => void }) {
+  const month = date.slice(0, 7);
+  function shiftMonth(step: number) {
+    const target = shiftDate(date, step, "month");
+    select(target > today ? today : target);
+  }
+  return <div className={styles.archive}>
+    <div className={styles.month}>
+      <button aria-label="Предыдущий месяц" disabled={month === firstDate.slice(0, 7)} onClick={() => shiftMonth(-1)}><ChevronLeft /></button>
+      <h2 aria-live="polite">{monthFormat.format(new Date(date))}</h2>
+      <button aria-label="Следующий месяц" disabled={month >= today.slice(0, 7)} onClick={() => shiftMonth(1)}><ChevronRight /></button>
+    </div>
+    <div className={styles.calendar}>
+      <label>Дата
+        <input type="date" aria-label="Перейти к дате" min={firstDate} max={today} value={date} onChange={(event) => {
+          const value = event.currentTarget.value;
+          if (value.length === 10 && value >= firstDate && value <= today && event.currentTarget.validity.valid) select(value);
+        }} />
+      </label>
+      <button onClick={() => select(today)} disabled={date === today}>Сегодня</button>
+    </div>
+  </div>;
+}
 
 function ReportView({ report, access, selected, select }: {
   report: Report; access: Access; selected: string; select: (date: string) => void;
 }) {
-  const { days, timezone } = report;
-  const today = days[days.length - 1];
-  const day = days.find((item) => item.date === selected) ?? today;
-  const index = days.indexOf(day);
-  const expiry = new Date(report.expires_at).toLocaleString("ru-RU", { dateStyle: "long", timeStyle: "short", timeZone: timezone });
+  const { days, timezone, all_history: archive } = report;
+  const last = days[days.length - 1];
+  const today = report.today ?? last.date;
+  const day = days.find((item) => item.date === selected) ?? last;
+  const start = archive ? firstDate : days[0].date;
+  const range = dayFormat.formatRange(new Date(days[0].date), new Date(last.date));
+  const expiry = report.expires_at && new Date(report.expires_at).toLocaleString("ru-RU", { dateStyle: "long", timeStyle: "short", timeZone: timezone });
   return <>
+    {archive && <ArchiveControls date={day.date} today={today} select={select} />}
     <div className={styles.period}>
-      <h2>{dayFormat.formatRange(new Date(days[0].date), new Date(today.date))}</h2>
+      {archive ? <p>{range}</p> : <h2>{range}</h2>}
       <p>{timezone} · Только чтение</p>
     </div>
     <Summary days={days} />
     <Timeline days={days} active={day} select={select} />
     <div className={styles.navigation}>
-      <h2 aria-live="polite">{day === today && "Сегодня, "}{dayFormat.format(new Date(day.date))}</h2>
-      <button aria-label="Предыдущий день" disabled={index === 0} onClick={() => select(days[index - 1].date)}><ChevronLeft /></button>
-      <button aria-label="Следующий день" disabled={day === today} onClick={() => select(days[index + 1].date)}><ChevronRight /></button>
+      <h2 aria-live="polite">{day.date === today && "Сегодня, "}{dayFormat.format(new Date(day.date))}</h2>
+      <button aria-label="Предыдущий день" disabled={day.date <= start} onClick={() => select(shiftDate(day.date, -1, "day"))}><ChevronLeft /></button>
+      <button aria-label="Следующий день" disabled={day.date >= today} onClick={() => select(shiftDate(day.date, 1, "day"))}><ChevronRight /></button>
     </div>
     <div className={styles.columns}>
       {day.nutrition && <FoodLog key={day.date} date={day.date} totals={day.nutrition} access={access} />}
       {(day.training || day.recovery) && <div>
         {day.training && <Training workouts={day.training} />}
-        {day.recovery && <Health metrics={day.recovery} date={day.date} access={access} />}
+        {day.recovery && <Health metrics={day.recovery} date={day.date} month={archive ? day.date.slice(0, 7) : ""} access={access} />}
       </div>}
     </div>
-    <footer>Доступ до {expiry} ({timezone}). Не пересылайте личную ссылку.</footer>
+    <footer>{expiry ? `Доступ до ${expiry} (${timezone}).` : "Доступ без срока действия, до отзыва владельцем."} Не пересылайте личную ссылку.</footer>
   </>;
 }
 
@@ -270,8 +331,8 @@ function Training({ workouts }: { workouts: Workout[] }) {
   </section>;
 }
 
-function Health({ metrics, date, access }: { metrics: Recovery; date: string; access: Access }) {
-  const { data: activities } = useReportData<{ items: Activity[] }>("/coach/activities", access);
+function Health({ metrics, date, month, access }: { metrics: Recovery; date: string; month: string; access: Access }) {
+  const { data: activities } = useReportData<{ items: Activity[] }>("/coach/activities" + monthQuery(month), access);
   const items = typeof activities === "object" ? activities.items.filter((item) => item.date === date) : [];
   return <section>
     <h3>Сон и восстановление</h3>

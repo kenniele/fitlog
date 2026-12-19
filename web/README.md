@@ -42,7 +42,7 @@ The test suite covers missing-value formatting, API error/empty states, date-ran
 - `/dashboard/recovery`, `/dashboard/nutrition`, `/dashboard/body`
 - `/dashboard/analytics`, `/dashboard/plans`, `/dashboard/imports`, `/dashboard/settings`
 - `/dashboard/login`
-- `/coach` — read-only report opened with an expiring link from `/dashboard/settings#coach`
+- `/coach` — read-only report with a rolling window or full calendar history, opened with a revocable link from `/dashboard/settings#coach`. The owner can set an expiry or leave the link active until revocation.
 
 The shared shell keeps `range`, `from`, `to`, and optional `compare=1` in the URL. Filters are part of TanStack Query keys and API requests. `Cmd/Ctrl+K` opens navigation/actions, and quick-add actions open real API-backed forms.
 

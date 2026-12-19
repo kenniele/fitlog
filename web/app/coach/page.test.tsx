@@ -140,3 +140,137 @@ it("keeps the report available when a meal day leaves the sharing window after m
   expect(await screen.findByText(/FatSecret временно недоступен/)).toBeVisible();
   expect(screen.getByText("Жим лёжа")).toBeVisible();
 });
+
+const archive = { ...report, all_history: true, today: "2024-03-01", expires_at: null };
+const march = { ...archive, days: [{ ...days[1], date: "2024-03-01" }] };
+const february = { ...archive, days: [
+  { ...days[0], date: "2024-02-01" },
+  { ...days[0], date: "2024-02-29" },
+] };
+
+it("opens all history without a deadline and navigates to a leap day with matching meals and WHOOP", async () => {
+  const request = vi.spyOn(globalThis, "fetch").mockImplementation(async (path) => {
+    if (path === "/api/v1/coach") return reply(march);
+    if (path === "/api/v1/coach?month=2024-02") return reply(february);
+    if (path === "/api/v1/coach/activities?month=2024-02") return reply({ items: [
+      { date: "2024-02-29", name: "Плавание", duration_seconds: 900, strain: 10, average_hr_bpm: 120, distance_m: 300 },
+    ] });
+    if (path === "/api/v1/coach/meals?date=2024-02-29") return reply({ items: [
+      { meal: "Dinner", name: "Гречка", description: "Гречка (120 г)", units: 1, ...nutrition },
+    ] });
+    return reply({ items: [] });
+  });
+  const user = userEvent.setup();
+  visit();
+  expect(await screen.findByText("Жим лёжа")).toBeVisible();
+  expect(screen.getByText(/до отзыва/)).toBeVisible();
+  expect(screen.getByRole("heading", { name: /2024/ })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Следующий день" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Следующий месяц" })).toBeDisabled();
+  expect(screen.getByLabelText("Перейти к дате")).toHaveAttribute("max", archive.today);
+  await user.click(screen.getByRole("button", { name: "Предыдущий день" }));
+  expect(await screen.findByText("Плавание")).toBeVisible();
+  expect(screen.getByText("Гречка (120 г)")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "29 февраля" })).toBeVisible();
+  expect(screen.queryByText("Жим лёжа")).toBeNull();
+  expect(screen.getByRole("button", { name: "Следующий месяц" })).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "Следующий день" }));
+  expect(await screen.findByText("Жим лёжа")).toBeVisible();
+  expect(screen.queryByText("Плавание")).toBeNull();
+  expect(screen.queryByText(/Гречка/)).toBeNull();
+  expect(screen.getByRole("heading", { name: /Сегодня, 1 марта/ })).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Перейти к дате"), { target: { value: "2024-03-02" } });
+  expect(screen.getByLabelText("Перейти к дате")).toHaveValue(archive.today);
+  expect(request.mock.calls.some(([url]) => String(url).includes("2024-03-02"))).toBe(false);
+});
+
+it("limits monthly controls to all-history links and supports permanent rolling windows", async () => {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (path) =>
+    path === "/api/v1/coach" ? reply({ ...report, all_history: false, today: days[1].date, expires_at: null }) : reply({ items: [] }));
+  visit();
+  expect(await screen.findByText(/до отзыва/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Предыдущий месяц" })).toBeNull();
+  expect(screen.queryByLabelText("Перейти к дате")).toBeNull();
+  await userEvent.setup().click(screen.getByRole("button", { name: "Предыдущий день" }));
+  expect(screen.getByRole("button", { name: "Предыдущий день" })).toBeDisabled();
+});
+
+it("jumps by calendar and month across a year boundary and returns to the owner's today", async () => {
+  const request = vi.spyOn(globalThis, "fetch").mockImplementation(async (path) => {
+    if (path === "/api/v1/coach") return reply(march);
+    if (path === "/api/v1/coach?month=2023-12") return reply({ ...archive, days: [{ ...days[0], date: "2023-12-31" }] });
+    if (path === "/api/v1/coach?month=2024-01") return reply({ ...archive, days: [{ ...days[0], date: "2024-01-31" }] });
+    if (path === "/api/v1/coach?month=2024-02") return reply(february);
+    return reply({ items: [] });
+  });
+  const user = userEvent.setup();
+  visit();
+  fireEvent.change(await screen.findByLabelText("Перейти к дате"), { target: { value: "2024-01-31" } });
+  expect(await screen.findByRole("heading", { name: "31 января" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Предыдущий месяц" }));
+  expect(await screen.findByRole("heading", { name: /2023/ })).toBeVisible();
+  expect(screen.getByLabelText("Перейти к дате")).toHaveValue("2023-12-31");
+  await user.click(screen.getByRole("button", { name: "Следующий месяц" }));
+  await user.click(await screen.findByRole("button", { name: "Следующий месяц" }));
+  expect(await screen.findByRole("heading", { name: "29 февраля" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Сегодня" }));
+  expect(await screen.findByText("Жим лёжа")).toBeVisible();
+  expect(request.mock.calls.filter(([url]) => url === "/api/v1/coach")).toHaveLength(2);
+});
+
+it("hides stale details during a month request and lets the coach return after an error", async () => {
+  let release!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => { release = resolve; });
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (path) => {
+    if (path === "/api/v1/coach") return reply(march);
+    if (path === "/api/v1/coach?month=2024-02") return pending;
+    return reply({ items: [] });
+  });
+  const user = userEvent.setup();
+  visit();
+  await user.click(await screen.findByRole("button", { name: "Предыдущий месяц" }));
+  expect(screen.queryByText("Жим лёжа")).toBeNull();
+  release(reply({}, 503));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/Не удалось загрузить/);
+  await user.click(screen.getByRole("button", { name: "Сегодня" }));
+  expect(await screen.findByText("Жим лёжа")).toBeVisible();
+});
+
+it("resets the archive on a link change and ignores a late denial for the old link", async () => {
+  let release!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => { release = resolve; });
+  const request = vi.spyOn(globalThis, "fetch").mockImplementation(async (path, options) => {
+    if (path === "/api/v1/coach?month=2024-02") return pending;
+    if (path !== "/api/v1/coach") return reply({ items: [] });
+    const bearer = new Headers(options?.headers).get("Authorization");
+    if (bearer === "Bearer " + token) return reply(march);
+    return reply({ ...report, all_history: false, today: days[1].date });
+  });
+  visit();
+  await userEvent.setup().click(await screen.findByRole("button", { name: "Предыдущий месяц" }));
+  const old = request.mock.calls.find(([url]) => url === "/api/v1/coach?month=2024-02");
+  history.replaceState(null, "", "/coach#" + "B".repeat(43));
+  fireEvent(window, new HashChangeEvent("hashchange"));
+  expect(await screen.findByRole("heading", { name: "Сегодня, 19 декабря" })).toBeVisible();
+  expect(old?.[1]?.signal?.aborted).toBe(true);
+  release(reply({}, 401));
+  await pending;
+  expect(screen.queryByLabelText("Перейти к дате")).toBeNull();
+  expect(screen.getByText("Жим лёжа")).toBeVisible();
+});
+
+it("supports a timed full-history grant and disables navigation before the earliest calendar date", async () => {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (path) => {
+    if (path === "/api/v1/coach") return reply({ ...march, expires_at: report.expires_at });
+    if (path === "/api/v1/coach?month=0001-01") {
+      return reply({ ...archive, expires_at: report.expires_at, days: [{ ...days[0], date: "0001-01-01" }] });
+    }
+    return reply({ items: [] });
+  });
+  visit();
+  fireEvent.change(await screen.findByLabelText("Перейти к дате"), { target: { value: "0001-01-01" } });
+  expect(await screen.findByRole("heading", { name: "1 января" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Предыдущий день" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Предыдущий месяц" })).toBeDisabled();
+  expect(screen.getByText(/Доступ до .*2099/)).toBeVisible();
+});

@@ -173,3 +173,31 @@
   .navigation { margin-block: 1rem .75rem; }
   .set { grid-template-columns: 1fr 1.8fr .78fr; font-size: .82rem; }
 }
+
+.archive, .month, .calendar, .calendar label {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+}
+.archive {
+  padding-top: 1.4rem;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.archive + .period { padding-top: .65rem; }
+.archive h2 { font-size: clamp(1.35rem, 3.5vw, 2.4rem); }
+.archive h2::first-letter { text-transform: uppercase; }
+.archive button, .calendar input {
+  border: 1px solid var(--line);
+  padding: .5rem;
+  min-height: 44px;
+  min-width: 44px;
+}
+.calendar label { color: var(--muted); font-size: .9rem; }
+.calendar input { color: var(--ink); font-size: 1rem; }
+.calendar button { border-color: transparent; font-weight: 500; }
+@media (max-width: 600px) {
+  .archive { padding-top: 1rem; gap: .5rem; }
+  .month, .calendar { width: 100%; justify-content: space-between; gap: .25rem; }
+  .calendar label { gap: .5rem; }
+}

@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"fitlog/internal/domain"
 )
 
 type coachStore interface {
@@ -15,22 +17,24 @@ type coachStore interface {
 	findCoachLink(context.Context, int64, []byte) (coachLink, error)
 	revokeCoachLink(context.Context, int64, int64) error
 	DailyWindow(context.Context, int64, DateRange, *time.Location) ([]DailyPoint, error)
-	coachWorkouts(context.Context, int64, DateRange) (map[string][]json.RawMessage, error)
+	coachWorkouts(context.Context, int64, domain.TimeRange) (map[string][]json.RawMessage, error)
 }
 
 var _ coachStore = (*PostgresRepository)(nil)
 
 func (r *PostgresRepository) createCoachLink(ctx context.Context, ownerID int64, hash []byte, link coachLink) (coachLink, error) {
+	// If we roll back the image, the previous release can still list and
+	// revoke expiring archive links and only sees the shortest rolling window.
 	err := r.pool.QueryRow(ctx, `INSERT INTO coach_links
-  (owner_id, token_hash, label, history_days, nutrition, training, recovery, expires_at)
-  VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
-		ownerID, hash, link.Label, link.HistoryDays, link.Nutrition, link.Training, link.Recovery, link.ExpiresAt).Scan(&link.ID)
+  (owner_id, token_hash, label, history_days, nutrition, training, recovery, expires_at, all_history)
+  VALUES ($1,$2,$3,CASE WHEN $9 THEN 7 ELSE $4 END,$5,$6,$7,$8,$9) RETURNING id`,
+		ownerID, hash, link.Label, link.HistoryDays, link.Nutrition, link.Training, link.Recovery, link.ExpiresAt, link.AllHistory).Scan(&link.ID)
 	return link, err
 }
 
 func (r *PostgresRepository) listCoachLinks(ctx context.Context, ownerID int64) ([]coachLink, error) {
-	rows, err := r.pool.Query(ctx, `SELECT id, label, history_days, nutrition, training, recovery, expires_at
-  FROM coach_links WHERE owner_id=$1 AND expires_at>now() ORDER BY id DESC`, ownerID)
+	rows, err := r.pool.Query(ctx, `SELECT id, label, CASE WHEN NOT all_history THEN history_days END, all_history, nutrition, training, recovery, expires_at
+  FROM coach_links WHERE owner_id=$1 AND (expires_at IS NULL OR expires_at>now()) ORDER BY id DESC`, ownerID)
 	if err != nil {
 		return nil, err
 	}
@@ -39,9 +43,9 @@ func (r *PostgresRepository) listCoachLinks(ctx context.Context, ownerID int64) 
 
 func (r *PostgresRepository) findCoachLink(ctx context.Context, ownerID int64, hash []byte) (coachLink, error) {
 	var link coachLink
-	err := r.pool.QueryRow(ctx, `SELECT id,history_days,nutrition,training,recovery,expires_at
-  FROM coach_links WHERE owner_id=$1 AND token_hash=$2 AND expires_at>now()`, ownerID, hash).
-		Scan(&link.ID, &link.HistoryDays, &link.Nutrition, &link.Training, &link.Recovery, &link.ExpiresAt)
+	err := r.pool.QueryRow(ctx, `SELECT id,history_days,all_history,nutrition,training,recovery,expires_at
+  FROM coach_links WHERE owner_id=$1 AND token_hash=$2 AND (expires_at IS NULL OR expires_at>now())`, ownerID, hash).
+		Scan(&link.ID, &link.HistoryDays, &link.AllHistory, &link.Nutrition, &link.Training, &link.Recovery, &link.ExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return coachLink{}, ErrNotFound
 	}
@@ -61,7 +65,7 @@ func (r *PostgresRepository) revokeCoachLink(ctx context.Context, ownerID, id in
 
 // Use the actual start day and the recorded session snapshot. The dashboard
 // projection also includes notes, planned sets and results outside the grant.
-func (r *PostgresRepository) coachWorkouts(ctx context.Context, ownerID int64, window DateRange) (map[string][]json.RawMessage, error) {
+func (r *PostgresRepository) coachWorkouts(ctx context.Context, ownerID int64, window domain.TimeRange) (map[string][]json.RawMessage, error) {
 	rows, err := r.pool.Query(ctx, `
   SELECT to_char(s.started_at AT TIME ZONE $4,'YYYY-MM-DD'),
    jsonb_build_object(
@@ -80,7 +84,7 @@ func (r *PostgresRepository) coachWorkouts(ctx context.Context, ownerID int64, w
     ),'[]'::jsonb))
   FROM training_sessions s
   WHERE s.owner_id=$1 AND s.status='finished' AND s.started_at >= $2 AND s.started_at < $3
-  ORDER BY s.started_at,s.id`, ownerID, window.From, window.To.AddDate(0, 0, 1), window.From.Location().String())
+  ORDER BY s.started_at,s.id`, ownerID, window.From, window.To, window.From.Location().String())
 	if err != nil {
 		return nil, err
 	}

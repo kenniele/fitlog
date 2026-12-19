@@ -32,8 +32,13 @@ type coachFood struct {
 }
 
 func (c *coachAPI) meals(r *http.Request, v coachView) (any, error) {
-	day, err := time.ParseInLocation(time.DateOnly, r.URL.Query().Get("date"), v.window.From.Location())
-	if !v.link.Nutrition || err != nil || day.Before(v.window.From) || day.After(v.window.To) {
+	day, err := time.Parse(time.DateOnly, r.URL.Query().Get("date"))
+	if !v.link.Nutrition || err != nil || day.Year() < 1 || day.After(v.today) ||
+		(!v.link.AllHistory && day.Before(v.window.From)) {
+		return nil, errCoachScope
+	}
+	local := v.localStart(day)
+	if local.Format(time.DateOnly) != day.Format(time.DateOnly) {
 		return nil, errCoachScope
 	}
 	if c.service.coach.meals == nil {
@@ -44,7 +49,7 @@ func (c *coachAPI) meals(r *http.Request, v coachView) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
-	entries, err := c.service.coach.meals(ctx, day)
+	entries, err := c.service.coach.meals(ctx, local)
 	if err != nil {
 		return nil, errCoachProvider
 	}
@@ -80,14 +85,19 @@ func (c *coachAPI) activities(r *http.Request, v coachView) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
-	window := domain.TimeRange{From: v.window.From, To: c.now()}
+	window := v.timeRange()
+	// WHOOP treats a zero start as an open-ended range.
+	if window.From.IsZero() {
+		return nil, errCoachProvider
+	}
 	workouts, err := c.service.coach.activities(ctx, window)
 	if err != nil {
 		return nil, errCoachProvider
 	}
 	items := make([]coachActivity, 0, len(workouts))
 	for _, a := range workouts {
-		if a.Start.Before(window.From) || !a.Start.Before(window.To) || !a.End.After(a.Start) || a.End.After(window.To) {
+		// Attribute overnight activities to their start date, as for FitLog sessions.
+		if a.Start.Before(window.From) || !a.Start.Before(window.To) || !a.End.After(a.Start) || a.End.After(v.now) {
 			continue
 		}
 		item := coachActivity{Date: a.Start.In(window.From.Location()).Format(time.DateOnly), Name: a.SportName,

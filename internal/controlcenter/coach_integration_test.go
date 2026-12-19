@@ -253,3 +253,156 @@ func TestCoachProviderBoundaries(t *testing.T) {
 	require.Equal(t, 401, get(today).Code, "delete-all during a provider request must invalidate the result")
 	require.Equal(t, 401, coachRequest(handler, "GET", "/coach", token).Code)
 }
+
+func TestCoachCalendarHistory(t *testing.T) {
+	repo := coachTestRepo(t)
+	loc, err := time.LoadLocation("Europe/Moscow")
+	require.NoError(t, err)
+	from := time.Date(2024, 2, 1, 0, 0, 0, 0, loc)
+	to := from.AddDate(0, 1, 0)
+	_, err = repo.pool.Exec(t.Context(), `INSERT INTO nutrition_days (owner_id,entry_date,calories_kcal)
+		VALUES ($1,'2024-02-29',2123), ($1,'2024-03-01',4444)`, coachOwner)
+	require.NoError(t, err)
+	_, err = repo.pool.Exec(t.Context(), `INSERT INTO training_sessions(owner_id,program_name,status,started_at,finished_at)
+		VALUES ($1,'Архив','finished',$2,$3)`, coachOwner, to.Add(-time.Hour), to)
+	require.NoError(t, err)
+	meals := func(_ context.Context, day time.Time) ([]domain.MealEntry, error) {
+		require.True(t, day.Equal(to.AddDate(0, 0, -1)))
+		return []domain.MealEntry{{DateInt: fatsecret.ToDateInt(day), FoodName: "Рис"}}, nil
+	}
+	activities := func(_ context.Context, window domain.TimeRange) ([]domain.Workout, error) {
+		require.True(t, from.Equal(window.From))
+		require.True(t, to.Equal(window.To))
+		return []domain.Workout{
+			{Start: from.Add(-time.Hour), End: from, SportName: "январь"},
+			{Start: to.Add(-time.Hour), End: to.Add(time.Hour), SportName: "февраль"},
+			{Start: to, End: to.Add(time.Hour), SportName: "март"},
+		}, nil
+	}
+	h := NewHandler(repo, coachOwner, "secret", loc, WithCoachSources(meals, activities))
+	token, id := issueCoachLink(t, h, `{"all_history":true,"never_expires":true,"nutrition":true,"training":true,"recovery":true}`)
+	session := login(t, h, "secret")
+	list := serve(h, "GET", coachLinksPath, "", session, "")
+	require.Contains(t, list.Body.String(), `"expires_at":null`)
+	require.Contains(t, list.Body.String(), `"all_history":true`)
+	require.NotContains(t, list.Body.String(), token)
+	get := func(path string) *httptest.ResponseRecorder { return coachRequest(h, "GET", path, token) }
+	const archive = "/coach?month=2024-02"
+	var report struct {
+		Data struct {
+			Days       []coachDay
+			Today      string
+			AllHistory bool `json:"all_history"`
+		}
+	}
+	now := time.Now().In(loc)
+	require.NoError(t, json.Unmarshal(get("/coach").Body.Bytes(), &report))
+	require.True(t, report.Data.AllHistory)
+	require.Equal(t, now.Format(time.DateOnly), report.Data.Today)
+	require.Len(t, report.Data.Days, now.Day())
+	old := get(archive)
+	require.Equal(t, 200, old.Code, old.Body.String())
+	require.Contains(t, old.Body.String(), `"expires_at":null`)
+	require.NoError(t, json.Unmarshal(old.Body.Bytes(), &report))
+	require.Equal(t, now.Format(time.DateOnly), report.Data.Today)
+	require.Len(t, report.Data.Days, 29)
+	require.Equal(t, "2024-02-01", report.Data.Days[0].Date)
+	last := report.Data.Days[28]
+	require.Equal(t, "2024-02-29", last.Date)
+	require.Equal(t, 2123.0, *last.Nutrition.Calories)
+	require.Len(t, last.Training, 1)
+	require.Contains(t, string(last.Training[0]), "Архив")
+	require.Contains(t, get("/coach/meals?date=2024-02-29").Body.String(), "Рис")
+	require.JSONEq(t, `{"data":{"items":[{"name":"февраль","date":"2024-02-29","duration_seconds":7200,"strain":null,"average_hr_bpm":null,"distance_m":null}]}}`, get("/coach/activities?month=2024-02").Body.String())
+	for _, bad := range []string{"", "0000-01", "2024-13", "2024-02-01", "2024-02&month=2024-03", "9999-12"} {
+		require.Equal(t, 403, get("/coach?month="+bad).Code, bad)
+		require.Equal(t, 403, get("/coach/activities?month="+bad).Code, bad)
+	}
+	for _, bad := range []string{"0000-01-01", "2023-02-29", now.AddDate(0, 0, 1).Format(time.DateOnly)} {
+		require.Equal(t, 403, get("/coach/meals?date="+bad).Code, bad)
+	}
+	require.Equal(t, 401, coachRequest(h, "GET", archive, strings.Repeat("x", 43)).Code)
+	other := NewHandler(repo, coachOwner+1, "secret", loc)
+	require.Equal(t, 401, coachRequest(other, "GET", archive, token).Code)
+	require.Equal(t, 204, serve(h, "DELETE", coachLinksPath+"/"+strconv.FormatInt(id, 10), "", session, "1").Code)
+	require.Equal(t, 401, get(archive).Code)
+}
+
+func TestCoachHistoryAndExpiryAreIndependent(t *testing.T) {
+	repo := coachTestRepo(t)
+	h := NewHandler(repo, coachOwner, "secret", time.UTC)
+	session := login(t, h, "secret")
+	for _, bad := range []string{
+		`{"nutrition":true,"never_expires":true}`,
+		`{"nutrition":true,"all_history":true}`,
+		`{"nutrition":true,"history_days":7,"all_history":true,"expires_days":7}`,
+		`{"nutrition":true,"history_days":7,"never_expires":true,"expires_days":30}`,
+		`{"never_expires":true,"all_history":true}`,
+	} {
+		require.Equal(t, 422, serve(h, "POST", coachLinksPath, bad, session, "1").Code, bad)
+	}
+	rolling, _ := issueCoachLink(t, h, `{"nutrition":true,"recovery":true,"history_days":7,"never_expires":true}`)
+	for _, path := range []string{"/coach?month=2024-02&all_history=true", "/coach/activities?month=2024-02", "/coach/meals?date=2024-02-01"} {
+		require.Equal(t, 403, coachRequest(h, "GET", path, rolling).Code, path)
+	}
+	report := coachRequest(h, "GET", "/coach", rolling)
+	require.Contains(t, report.Body.String(), `"all_history":false`)
+	require.Contains(t, report.Body.String(), `"expires_at":null`)
+	require.Equal(t, 7, strings.Count(report.Body.String(), `"date":`))
+	finite, id := issueCoachLink(t, h, `{"training":true,"all_history":true,"expires_days":7}`)
+	// The previous release reads this column into an int on image rollback.
+	var legacyDays int
+	require.NoError(t, repo.pool.QueryRow(t.Context(), "SELECT history_days FROM coach_links WHERE id=$1", id).Scan(&legacyDays))
+	require.Equal(t, 7, legacyDays)
+	old := coachRequest(h, "GET", "/coach?month=2024-02", finite)
+	require.Equal(t, 200, old.Code)
+	require.NotContains(t, old.Body.String(), `"expires_at":null`)
+	require.NotContains(t, old.Body.String(), "nutrition")
+	require.NotContains(t, old.Body.String(), "recovery")
+	require.Equal(t, 403, coachRequest(h, "GET", "/coach/meals?date=2024-02-01", finite).Code)
+	require.Equal(t, 403, coachRequest(h, "GET", "/coach/activities?month=2024-02", finite).Code)
+	_, err := repo.pool.Exec(t.Context(), "UPDATE coach_links SET expires_at=now() WHERE id=$1", id)
+	require.NoError(t, err)
+	require.Equal(t, 401, coachRequest(h, "GET", "/coach?month=2024-02", finite).Code)
+	require.Equal(t, 200, coachRequest(h, "GET", "/coach", rolling).Code)
+}
+
+func TestCoachSkippedMidnight(t *testing.T) {
+	repo := coachTestRepo(t)
+	loc, err := time.LoadLocation("America/Santiago")
+	require.NoError(t, err)
+	// The first instant of September 6 is 01:00 local. Constructing 00:00
+	// with time.Date instead returns the previous calendar date.
+	now := time.Date(2026, 9, 12, 14, 0, 0, 0, loc)
+	first := time.Date(2026, 9, 6, 1, 0, 0, 0, loc)
+	activities := func(_ context.Context, window domain.TimeRange) ([]domain.Workout, error) {
+		require.True(t, first.Equal(window.From), window.From.String())
+		return nil, nil
+	}
+	api := &apiHandler{
+		service: NewService(repo, coachOwner, loc, WithCoachSources(nil, activities)),
+		auth:    newAuthenticator(coachOwner, "secret"), loc: loc, now: func() time.Time { return now },
+	}
+	h := api.routes()
+	token, _ := issueCoachLink(t, h, `{"history_days":7,"never_expires":true,"recovery":true,"nutrition":true}`)
+	report := coachRequest(h, "GET", "/coach", token)
+	require.Equal(t, 200, report.Code, report.Body.String())
+	require.NotContains(t, report.Body.String(), "2026-09-05")
+	require.Equal(t, 7, strings.Count(report.Body.String(), `"date":`))
+	require.Equal(t, 403, coachRequest(h, "GET", "/coach/meals?date=2026-09-05", token).Code)
+	require.Equal(t, 200, coachRequest(h, "GET", "/coach/activities", token).Code)
+}
+
+func TestCoachCalendarAcrossDateline(t *testing.T) {
+	loc, err := time.LoadLocation("Pacific/Apia")
+	require.NoError(t, err)
+	v := coachView{link: coachLink{AllHistory: true}, now: time.Now().In(loc), today: time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)}
+	require.NoError(t, v.setWindow([]string{"2011-12"}))
+	// Apia skipped 30 December. Calendar iteration still covers 31 dates,
+	// and a meal request for the skipped day must never load a neighbour.
+	require.Equal(t, time.UTC, v.window.From.Location())
+	require.Equal(t, 31, v.window.Days())
+	require.Equal(t, 30*24*time.Hour, v.timeRange().To.Sub(v.timeRange().From))
+	_, err = (&coachAPI{}).meals(httptest.NewRequest("GET", "/coach/meals?date=2011-12-30", nil), v)
+	require.ErrorIs(t, err, errCoachScope)
+}

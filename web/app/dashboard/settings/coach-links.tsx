@@ -22,7 +22,10 @@ const sections = [
 ] as const;
 
 type Scopes = Record<(typeof sections)[number]["key"], boolean>;
-type CoachLink = Scopes & { id: number; label: string; history_days: number; expires_at: string };
+type CoachLink = Scopes & { id: number; label: string; expires_at: string | null } & (
+  | { all_history: true }
+  | { all_history?: false; history_days: number }
+);
 type LinkList = { items: CoachLink[] };
 type NewLink = { link: CoachLink; path: string };
 
@@ -32,6 +35,9 @@ function linkName(link: CoachLink) {
 
 function CreateLink({ onClose, onCreated }: { onClose: () => void; onCreated: (result: NewLink) => void }) {
   const [selected, setSelected] = useState<Scopes>({ nutrition: true, training: true, recovery: true });
+  const [history, setHistory] = useState("14");
+  const [duration, setDuration] = useState("30");
+  const [neverExpires, setNeverExpires] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const anySelected = Object.values(selected).some(Boolean);
@@ -48,8 +54,8 @@ function CreateLink({ onClose, onCreated }: { onClose: () => void; onCreated: (r
         method: "POST",
         body: {
           label: String(values.get("label") ?? "").trim(),
-          history_days: Number(values.get("history_days")),
-          expires_days: Number(values.get("expires_days")),
+          ...(history === "all" ? { all_history: true } : { history_days: Number(history) }),
+          ...(neverExpires ? { never_expires: true } : { expires_days: Number(duration) }),
           ...selected,
         },
       });
@@ -77,19 +83,33 @@ function CreateLink({ onClose, onCreated }: { onClose: () => void; onCreated: (r
           </div>
           {!anySelected && <p role="alert" className="text-sm text-critical">Выберите хотя бы один раздел.</p>}
           <p className="text-sm text-muted">Заметки, замеры тела и видео скрыты.</p>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid items-start gap-3 sm:grid-cols-2">
             <Field label="История">
-              <Select name="history_days" defaultValue="14">
+              <Select name="history_days" value={history} onChange={(event) => setHistory(event.target.value)}>
                 {[7, 14, 30].map((days) => <option key={days} value={days}>Последние {days} дней</option>)}
+                <option value="all">Вся история</option>
               </Select>
             </Field>
-            <Field label="Срок действия">
-              <Select name="expires_days" defaultValue="30">
-                {[7, 30, 90].map((days) => <option key={days} value={days}>{days} дней</option>)}
-              </Select>
-            </Field>
+            <div className="space-y-1">
+              <Field label="Срок действия">
+                <Select name="expires_days" disabled={neverExpires} value={neverExpires ? "never" : duration}
+                  onChange={(event) => setDuration(event.target.value)}>
+                  {neverExpires && <option value="never">До отзыва</option>}
+                  {[7, 30, 90].map((days) => <option key={days} value={days}>{days} дней</option>)}
+                </Select>
+              </Field>
+              <Checkbox label="Без срока действия" className="min-h-9" checked={neverExpires}
+                onChange={(event) => setNeverExpires(event.target.checked)} />
+            </div>
           </div>
-          <p className="text-xs leading-5 text-muted">Период обновляется ежедневно и включает сегодняшний день. Ссылку можно отозвать в любой момент.</p>
+          <p aria-live="polite" className="text-sm leading-5 text-muted">
+            {history === "all"
+              ? "Любой, у кого есть ссылка, увидит все прошлые и новые записи выбранных разделов."
+              : "Период обновляется ежедневно и включает сегодняшний день."}{" "}
+            {neverExpires
+              ? "Доступ сохранится, пока вы не отзовёте ссылку."
+              : "Ссылку можно отозвать в любой момент."}
+          </p>
           <Field label="Подпись для себя" hint="Необязательно. Видна только вам, до 60 символов.">
             <Input name="label" maxLength={60} autoComplete="off" placeholder="Например, тренер по питанию" />
           </Field>
@@ -200,7 +220,10 @@ export function CoachLinks() {
                 <div className="min-w-0 text-sm">
                   <p className="break-words font-medium">{linkName(link)}</p>
                   <p className="mt-1 text-muted">{sections.filter(({ key }) => link[key]).map(({ title }) => title).join(" · ")}</p>
-                  <p className="mt-1 text-xs leading-5 text-muted">Последние {link.history_days} дней · Доступ до {formatDate(link.expires_at, "dd.MM.yyyy HH:mm")}</p>
+                  <p className="mt-1 text-xs leading-5 text-muted">
+                    {link.all_history ? "Вся история" : `Последние ${link.history_days} дней`} ·{" "}
+                    {link.expires_at === null ? "Без срока действия" : `Доступ до ${formatDate(link.expires_at, "dd.MM.yyyy HH:mm")}`}
+                  </p>
                 </div>
                 <Button variant="danger" size="sm" aria-label={`Отозвать доступ — ${linkName(link)}`} onClick={() => { revoke.reset(); setPending(link); }}>Отозвать</Button>
               </div>

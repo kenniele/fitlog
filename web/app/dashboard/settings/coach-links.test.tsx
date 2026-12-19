@@ -14,7 +14,7 @@ const defaults = { label: "", history_days: 14, expires_days: 30, nutrition: tru
 const initial = { id: 8, label: "Зал", expires_at: "2030-07-14T05:30:00Z", history_days: 7, nutrition: false, training: true, recovery: false };
 
 function setup(failList = false) {
-  const links = [initial];
+  const links: Array<Omit<typeof initial, "expires_at"> & { expires_at: string | null; all_history?: boolean }> = [initial];
   const requests: { method: string; url: string; body?: object }[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, request) => {
     const url = String(input);
@@ -28,7 +28,11 @@ function setup(failList = false) {
       return new Response(null, { status: 204 });
     }
     if (method === "POST") {
-      const link = { ...body, id: links.length + 8, expires_at: "2030-07-10T18:00:00Z" };
+      const link = {
+        id: links.length + 8, label: body.label, nutrition: body.nutrition, training: body.training, recovery: body.recovery,
+        all_history: Boolean(body.all_history), history_days: body.all_history ? 0 : body.history_days,
+        expires_at: body.never_expires ? null : "2030-07-10T18:00:00Z",
+      };
       links.unshift(link);
       return Response.json({ data: { link, path: "/coach#test-token-" + link.id } });
     }
@@ -48,7 +52,8 @@ it("creates scoped links, retains the first URL and keeps secrets out of the que
   expect(screen.queryByRole("link", { name: /Посмотреть/ })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Новая ссылка" }));
   const dialog = within(screen.getByRole("dialog"));
-  for (const checkbox of dialog.getAllByRole("checkbox")) {
+  for (const name of ["Питание", "Тренировки", "Восстановление"]) {
+    const checkbox = dialog.getByRole("checkbox", { name });
     expect(checkbox).toBeChecked();
     await user.click(checkbox);
   }
@@ -117,4 +122,42 @@ it("refuses a link outside the coach page without losing the form", async () => 
   expect(await screen.findByRole("alert")).toHaveTextContent("некорректную ссылку");
   expect(label).toHaveValue("Тренер");
   expect(screen.queryByRole("link", { name: /Посмотреть/ })).toBeNull();
+});
+
+it.each([
+  { all: true, forever: true, expected: { all_history: true, never_expires: true } },
+  { all: true, forever: false, expected: { all_history: true, expires_days: 90 } },
+  { all: false, forever: true, expected: { history_days: 7, never_expires: true } },
+])("shares history and duration independently (all=$all, forever=$forever)", async ({ all, forever, expected }) => {
+  const { requests, user } = setup();
+  expect(await screen.findByText(/Последние 7 дней · Доступ до/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Новая ссылка" }));
+  const dialog = within(screen.getByRole("dialog"));
+  const history = dialog.getByRole("combobox", { name: "История" });
+  const duration = dialog.getByRole("combobox", { name: "Срок действия" });
+  const never = dialog.getByRole("checkbox", { name: "Без срока действия" });
+  expect(history).toHaveValue("14");
+  expect(duration).toHaveValue("30");
+  expect(never).not.toBeChecked();
+
+  await user.selectOptions(history, "Вся история");
+  expect(dialog.getByText(/все прошлые и новые записи/)).toBeVisible();
+  if (!all) await user.selectOptions(history, "7");
+  await user.selectOptions(duration, "90");
+  await user.click(never);
+  expect(duration).toBeDisabled();
+  expect(dialog.getByText(/пока вы не отзовёте ссылку/)).toBeVisible();
+  if (!forever) {
+    await user.click(never);
+    expect(duration).toBeEnabled();
+    expect(duration).toHaveValue("90");
+  }
+  await user.click(dialog.getByRole("button", { name: "Создать ссылку" }));
+  const row = (await screen.findByText("Ссылка №9")).closest("li")!;
+  expect(requests).toContainEqual({ method: "POST", url: endpoint, body: {
+    label: "", nutrition: true, training: true, recovery: true, ...expected,
+  } });
+  expect(row).toHaveTextContent(all ? "Вся история" : "Последние 7 дней");
+  expect(row).toHaveTextContent(forever ? "Без срока действия" : "Доступ до");
+  expect(within(row).getByRole("button", { name: /Отозвать/ })).toBeEnabled();
 });

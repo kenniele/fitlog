@@ -14,16 +14,19 @@ import (
 	"unicode/utf8"
 
 	"golang.org/x/time/rate"
+
+	"fitlog/internal/domain"
 )
 
 type coachLink struct {
-	ID          int64     `json:"id"`
-	Label       string    `json:"label"`
-	HistoryDays int       `json:"history_days"`
-	Nutrition   bool      `json:"nutrition"`
-	Training    bool      `json:"training"`
-	Recovery    bool      `json:"recovery"`
-	ExpiresAt   time.Time `json:"expires_at"`
+	ID          int64      `json:"id"`
+	Label       string     `json:"label"`
+	HistoryDays *int       `json:"history_days,omitempty"`
+	AllHistory  bool       `json:"all_history"`
+	Nutrition   bool       `json:"nutrition"`
+	Training    bool       `json:"training"`
+	Recovery    bool       `json:"recovery"`
+	ExpiresAt   *time.Time `json:"expires_at"`
 }
 
 type coachAPI struct {
@@ -47,14 +50,23 @@ func newCoachAPI(h *apiHandler) *coachAPI {
 	}
 }
 
+func validCoachPeriod(days *int, unlimited bool, allowed ...int) bool {
+	if unlimited {
+		return days == nil
+	}
+	return days != nil && slices.Contains(allowed, *days)
+}
+
 func (c *coachAPI) create(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Label       string `json:"label"`
-		HistoryDays int    `json:"history_days"`
-		Nutrition   bool   `json:"nutrition"`
-		Training    bool   `json:"training"`
-		Recovery    bool   `json:"recovery"`
-		ExpiresDays int    `json:"expires_days"`
+		Label        string `json:"label"`
+		HistoryDays  *int   `json:"history_days"`
+		AllHistory   bool   `json:"all_history"`
+		Nutrition    bool   `json:"nutrition"`
+		Training     bool   `json:"training"`
+		Recovery     bool   `json:"recovery"`
+		ExpiresDays  *int   `json:"expires_days"`
+		NeverExpires bool   `json:"never_expires"`
 	}
 	if err := decodeJSONWithLimit(w, r, &input, 2048); err != nil {
 		writeRequestError(w, err)
@@ -62,7 +74,8 @@ func (c *coachAPI) create(w http.ResponseWriter, r *http.Request) {
 	}
 	input.Label = strings.TrimSpace(input.Label)
 	if (!input.Nutrition && !input.Training && !input.Recovery) ||
-		!slices.Contains([]int{7, 14, 30}, input.HistoryDays) || !slices.Contains([]int{7, 30, 90}, input.ExpiresDays) ||
+		!validCoachPeriod(input.HistoryDays, input.AllHistory, 7, 14, 30) ||
+		!validCoachPeriod(input.ExpiresDays, input.NeverExpires, 7, 30, 90) ||
 		utf8.RuneCountInString(input.Label) > 60 || strings.ContainsRune(input.Label, '\x00') {
 		writeAPIError(w, http.StatusUnprocessableEntity, "invalid_link", "Проверьте разделы, срок доступа, период и подпись ссылки.", nil)
 		return
@@ -74,10 +87,15 @@ func (c *coachAPI) create(w http.ResponseWriter, r *http.Request) {
 	}
 	token := base64.RawURLEncoding.EncodeToString(raw[:])
 	hash := sha256.Sum256([]byte(token))
-	link, err := c.store.createCoachLink(r.Context(), c.auth.ownerID, hash[:], coachLink{
-		Label: input.Label, HistoryDays: input.HistoryDays, Nutrition: input.Nutrition,
-		Training: input.Training, Recovery: input.Recovery, ExpiresAt: c.now().UTC().AddDate(0, 0, input.ExpiresDays),
-	})
+	link := coachLink{
+		Label: input.Label, HistoryDays: input.HistoryDays, AllHistory: input.AllHistory,
+		Nutrition: input.Nutrition, Training: input.Training, Recovery: input.Recovery,
+	}
+	if input.ExpiresDays != nil {
+		expires := c.now().UTC().AddDate(0, 0, *input.ExpiresDays)
+		link.ExpiresAt = &expires
+	}
+	link, err := c.store.createCoachLink(r.Context(), c.auth.ownerID, hash[:], link)
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -110,7 +128,55 @@ func (c *coachAPI) revoke(w http.ResponseWriter, r *http.Request) {
 
 type coachView struct {
 	link   coachLink
-	window DateRange
+	window DateRange // inclusive calendar dates, represented in UTC
+	now    time.Time // instant in the owner's timezone
+	today  time.Time // owner's calendar date, represented in UTC
+}
+
+// Convert a calendar date into a boundary for timestamped records. In some
+// zones clocks skip midnight and time.Date normalizes to the preceding day.
+func (v coachView) localStart(day time.Time) time.Time {
+	y, m, d := day.Date()
+	start := time.Date(y, m, d, 0, 0, 0, 0, v.now.Location())
+	if start.Format(time.DateOnly) < day.Format(time.DateOnly) {
+		_, transition := start.ZoneBounds()
+		return transition
+	}
+	return start
+}
+
+func (v coachView) timeRange() domain.TimeRange {
+	end := v.now
+	if v.window.To.Before(v.today) {
+		end = v.localStart(v.window.To.AddDate(0, 0, 1))
+	}
+	return domain.TimeRange{From: v.localStart(v.window.From), To: end}
+}
+
+// Archive links page by calendar month. Every read stays bounded to at most
+// 31 days, even if the owner has years of history.
+func (v *coachView) setWindow(month []string) error {
+	v.window.To = v.today
+	if !v.link.AllHistory {
+		if len(month) != 0 || v.link.HistoryDays == nil {
+			return errCoachScope
+		}
+		v.window.From = v.today.AddDate(0, 0, 1-*v.link.HistoryDays)
+		return nil
+	}
+	start := v.today.AddDate(0, 0, 1-v.today.Day())
+	if len(month) > 0 {
+		requested, err := time.Parse("2006-01", month[0])
+		if len(month) != 1 || err != nil || requested.Year() < 1 || requested.After(start) {
+			return errCoachScope
+		}
+		if requested.Before(start) {
+			v.window.To = requested.AddDate(0, 1, -1)
+		}
+		start = requested
+	}
+	v.window.From = start
+	return nil
 }
 
 type coachRead func(*http.Request, coachView) (any, error)
@@ -126,7 +192,7 @@ var (
 )
 
 // All three reads authorize independently. A caller cannot supply an owner,
-// scopes, a timezone or an alternative reporting window.
+// scopes, a timezone or a window outside the owner's grant.
 func (c *coachAPI) read(fn coachRead) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		header := strings.Fields(r.Header.Get("Authorization"))
@@ -151,9 +217,14 @@ func (c *coachAPI) read(fn coachRead) http.HandlerFunc {
 			return
 		}
 		now := c.now().In(loc)
-		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
-		view := coachView{link: link, window: DateRange{From: today.AddDate(0, 0, 1-link.HistoryDays), To: today}}
-		result, err := fn(r, view)
+		// Calendar arithmetic in local time can skip or repeat a date at a
+		// timezone transition. Apply the zone only to instant boundaries.
+		today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+		view := coachView{link: link, now: now, today: today}
+		var result any
+		if err = view.setWindow(r.URL.Query()["month"]); err == nil {
+			result, err = fn(r, view)
+		}
 		switch {
 		case errors.Is(err, errCoachLimited):
 			writeAPIError(w, http.StatusTooManyRequests, "rate_limited", "Слишком много запросов. Повторите чуть позже.", nil)
@@ -211,14 +282,14 @@ func (c *coachAPI) report(r *http.Request, v coachView) (any, error) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	loc := v.window.From.Location()
+	loc := v.now.Location()
 	points, err := c.store.DailyWindow(ctx, c.auth.ownerID, v.window, loc)
 	if err != nil {
 		return nil, err
 	}
 	var workouts map[string][]json.RawMessage
 	if v.link.Training {
-		workouts, err = c.store.coachWorkouts(ctx, c.auth.ownerID, v.window)
+		workouts, err = c.store.coachWorkouts(ctx, c.auth.ownerID, v.timeRange())
 		if err != nil {
 			return nil, err
 		}
@@ -238,5 +309,8 @@ func (c *coachAPI) report(r *http.Request, v coachView) (any, error) {
 		}
 		days = append(days, day)
 	}
-	return map[string]any{"timezone": loc.String(), "expires_at": v.link.ExpiresAt, "days": days}, nil
+	return map[string]any{
+		"timezone": loc.String(), "today": v.today.Format(time.DateOnly), "days": days,
+		"expires_at": v.link.ExpiresAt, "all_history": v.link.AllHistory,
+	}, nil
 }

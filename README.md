@@ -38,8 +38,9 @@ The endpoint supports PKCE, refresh tokens and dynamic client registration for n
 ## FitLog Control Center
 
 Open **Настройки → Доступ для тренера** at `/dashboard/settings#coach` to
-share a rolling read-only view of selected meals, completed sets, sleep,
-recovery and activities. Each link has its own expiration and can be
+share a read-only view of selected meals, completed sets, sleep, recovery
+and activities. Choose a rolling window or the full calendar history. Each
+link can expire automatically or remain active until it is
 [revoked separately](docs/control-center.md#доступ-для-тренера).
 
 The compact numeric summary at `/dashboard/summary` can be added to the iPhone
