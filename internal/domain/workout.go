@@ -21,6 +21,7 @@ type Workout struct {
 	End             time.Time
 	TZOffset        string
 	Strain          float64
+	HasStrain       bool
 	AvgHR           float64
 	MaxHR           float64
 	Kilojoule       float64

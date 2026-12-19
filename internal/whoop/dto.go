@@ -81,7 +81,7 @@ type workoutDTO struct {
 	TimezoneOffset string    `json:"timezone_offset"`
 	ScoreState     string    `json:"score_state"`
 	Score          *struct {
-		Strain            float64  `json:"strain"`
+		Strain            *float64 `json:"strain"`
 		AverageHeartRate  float64  `json:"average_heart_rate"`
 		MaxHeartRate      float64  `json:"max_heart_rate"`
 		Kilojoule         float64  `json:"kilojoule"`

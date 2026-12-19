@@ -1,6 +1,7 @@
 package controlcenter
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,6 +57,13 @@ func (h *apiHandler) routes() http.Handler {
 
 	h.registerAppleHealth(router)
 
+	coach := newCoachAPI(h)
+	if coach != nil {
+		router.Get("/coach", coach.read(coach.report))
+		router.Get("/coach/meals", coach.read(coach.meals))
+		router.Get("/coach/activities", coach.read(coach.activities))
+	}
+
 	router.Group(func(protected chi.Router) {
 		protected.Use(h.requireSession)
 		if h.service.motion != nil {
@@ -86,6 +94,11 @@ func (h *apiHandler) routes() http.Handler {
 		protected.Post("/imports/preview", h.previewImport)
 		protected.Post("/imports/execute", h.executeImport)
 
+		if coach != nil {
+			protected.Get("/settings/coach-links", coach.list)
+			protected.Post("/settings/coach-links", coach.create)
+			protected.Delete("/settings/coach-links/{id}", coach.revoke)
+		}
 		protected.Post("/settings/apple-health/link", h.appleHealthLink)
 		protected.Get("/settings", h.getSettings)
 		protected.Put("/settings", h.putSettings)
@@ -110,18 +123,25 @@ func (h *apiHandler) routes() http.Handler {
 // location, so changing Settings takes effect on the next request.
 func (h *apiHandler) useUserLocation(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		settings, err := h.service.Settings(r.Context())
+		loc, err := h.userLocation(r.Context())
 		if err != nil {
 			writeServiceError(w, err)
 			return
 		}
-		loc, err := time.LoadLocation(settings.Timezone)
-		if err != nil {
-			writeServiceError(w, fmt.Errorf("load dashboard timezone: %w", err))
-			return
-		}
 		next.ServeHTTP(w, r.WithContext(contextWithLocation(r.Context(), loc)))
 	})
+}
+
+func (h *apiHandler) userLocation(ctx context.Context) (*time.Location, error) {
+	settings, err := h.service.Settings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	loc, err := time.LoadLocation(settings.Timezone)
+	if err != nil {
+		return nil, fmt.Errorf("load dashboard timezone: %w", err)
+	}
+	return loc, nil
 }
 
 func (h *apiHandler) requestLocation(r *http.Request) *time.Location {

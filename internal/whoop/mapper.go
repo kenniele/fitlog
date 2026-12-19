@@ -79,7 +79,10 @@ func (w *workoutDTO) toDomain() domain.Workout {
 		TZOffset:   w.TimezoneOffset,
 	}
 	if w.Score != nil {
-		out.Strain = w.Score.Strain
+		if w.Score.Strain != nil {
+			out.HasStrain = true
+			out.Strain = *w.Score.Strain
+		}
 		out.AvgHR = w.Score.AverageHeartRate
 		out.MaxHR = w.Score.MaxHeartRate
 		out.Kilojoule = w.Score.Kilojoule

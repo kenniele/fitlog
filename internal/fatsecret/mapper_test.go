@@ -125,3 +125,16 @@ func TestParseMonth_Empty(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, out)
 }
+
+func TestFoodDiaryDistinguishesZeroAndUnknown(t *testing.T) {
+	entries, err := parseFoodEntries([]byte(`{"food_entries":{"food_entry":{"meal":"breakfast","calories":"0","protein":0,"fat":null,"carbohydrate":""}}}`))
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, domain.MealBreakfast, entries[0].Meal)
+	require.NotNil(t, entries[0].Calories)
+	require.Zero(t, *entries[0].Calories)
+	require.NotNil(t, entries[0].Protein)
+	require.Zero(t, *entries[0].Protein)
+	require.Nil(t, entries[0].Fat)
+	require.Nil(t, entries[0].Carbs)
+}

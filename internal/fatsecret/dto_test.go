@@ -22,7 +22,7 @@ func TestFlexFloat_Unmarshal(t *testing.T) {
 	for _, tc := range cases {
 		var f flexFloat
 		require.NoError(t, json.Unmarshal([]byte(tc.in), &f), "input=%s", tc.in)
-		require.Equal(t, tc.want, float64(f), "input=%s", tc.in)
+		require.Equal(t, tc.want, f.asFloat(), "input=%s", tc.in)
 	}
 }
 
@@ -32,10 +32,11 @@ func TestFlexFloat_BadInput(t *testing.T) {
 }
 
 func TestFlexFloat_Ptr(t *testing.T) {
-	var zero flexFloat = 0
+	var zero flexFloat
 	require.Nil(t, zero.ptr())
 
-	var v flexFloat = 1.5
+	var v flexFloat
+	require.NoError(t, json.Unmarshal([]byte("1.5"), &v))
 	p := v.ptr()
 	require.NotNil(t, p)
 	require.Equal(t, 1.5, *p)

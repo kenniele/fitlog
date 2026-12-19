@@ -37,6 +37,11 @@ The endpoint supports PKCE, refresh tokens and dynamic client registration for n
 
 ## FitLog Control Center
 
+Open **Настройки → Доступ для тренера** at `/dashboard/settings#coach` to
+share a rolling read-only view of selected meals, completed sets, sleep,
+recovery and activities. Each link has its own expiration and can be
+[revoked separately](docs/control-center.md#доступ-для-тренера).
+
 The compact numeric summary at `/dashboard/summary` can be added to the iPhone
 Home Screen or the Mac Dock from Safari. It opens as a standalone web app and
 uses the existing dashboard login; no Apple Developer account is needed. See

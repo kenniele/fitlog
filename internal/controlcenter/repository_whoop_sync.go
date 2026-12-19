@@ -32,7 +32,9 @@ func (r *PostgresRepository) UpsertWhoopHealth(
 		return fmt.Errorf("lock WHOOP health sync: %w", err)
 	}
 	for _, recovery := range recoveries {
-		if recovery.EntryDate.IsZero() || recovery.CycleID <= 0 {
+		// WHOOP supplies signed cycle IDs. Only zero indicates a missing ID,
+		// matching BackfillHealth. Preserve the sign in the external key.
+		if recovery.EntryDate.IsZero() || recovery.CycleID == 0 {
 			return fmt.Errorf("invalid WHOOP recovery cycle %d", recovery.CycleID)
 		}
 		externalID := "sync:recovery:" + strconv.FormatInt(recovery.CycleID, 10)

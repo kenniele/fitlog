@@ -3,6 +3,7 @@ package fatsecret
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"fitlog/internal/domain"
 )
@@ -11,12 +12,12 @@ import (
 // fall back to MealOther rather than failing — FatSecret occasionally tags
 // snacks/uncategorized items with off-spec strings.
 func mapMealKind(s string) domain.MealKind {
-	switch s {
-	case "Breakfast":
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "breakfast":
 		return domain.MealBreakfast
-	case "Lunch":
+	case "lunch":
 		return domain.MealLunch
-	case "Dinner":
+	case "dinner":
 		return domain.MealDinner
 	default:
 		return domain.MealOther

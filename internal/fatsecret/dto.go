@@ -4,45 +4,49 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 )
 
 // flexFloat handles FatSecret's habit of quoting every number ("calories":"150"),
 // plus the occasional missing/null/empty field.
-type flexFloat float64
+type flexFloat struct {
+	value float64
+	valid bool
+}
 
 func (f *flexFloat) UnmarshalJSON(b []byte) error {
 	s := strings.TrimSpace(string(b))
 	if s == "" || s == "null" {
-		*f = 0
+		*f = flexFloat{}
 		return nil
 	}
 	s = strings.Trim(s, `"`)
 	if s == "" {
-		*f = 0
+		*f = flexFloat{}
 		return nil
 	}
 	v, err := strconv.ParseFloat(s, 64)
 	if err != nil {
 		return fmt.Errorf("flexFloat parse %q: %w", s, err)
 	}
-	*f = flexFloat(v)
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return fmt.Errorf("non-finite nutrition value")
+	}
+	*f = flexFloat{value: v, valid: true}
 	return nil
 }
 
-// ptr returns nil if v is zero, else a pointer to v. Used when mapping flexFloat
-// into the domain types where missing fields are *float64.
+// Keep an explicitly logged zero distinct from a missing food measurement.
 func (f flexFloat) ptr() *float64 {
-	if f == 0 {
+	if !f.valid {
 		return nil
 	}
-	v := float64(f)
-	return &v
+	return &f.value
 }
 
-// asFloat returns v as float64 (0 for missing). Used for required fields.
-func (f flexFloat) asFloat() float64 { return float64(f) }
+func (f flexFloat) asFloat() float64 { return f.value }
 
 // flexInt handles "20583" style stringified ints, plus null/empty.
 type flexInt int64

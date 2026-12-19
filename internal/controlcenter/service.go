@@ -13,6 +13,7 @@ import (
 )
 
 type Service struct {
+	coach         coachSources
 	motion        *motionlab.Service
 	appleHealth   *applehealth.Store
 	store         Store

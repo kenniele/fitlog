@@ -177,3 +177,43 @@ func TestPostgresRepository_UpsertWhoopHealthRollsBackInvalidBatch(t *testing.T)
 		t.Fatalf("partial recovery batch committed: %d", rows)
 	}
 }
+
+func TestPostgresRepository_UpsertWhoopHealthSignedCycleID(t *testing.T) {
+	url := os.Getenv("TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("TEST_DATABASE_URL is not set")
+	}
+	ctx := t.Context()
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	repo := NewRepository(pool)
+	const owner int64 = 9_101_023_973
+	cleanup := func() {
+		if _, err := pool.Exec(context.Background(), "DELETE FROM recovery_entries WHERE owner_id=$1", owner); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cleanup()
+	t.Cleanup(cleanup)
+	day := time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC)
+	rows := []domain.WhoopRecoverySnapshot{{EntryDate: day, CycleID: -101}, {EntryDate: day.AddDate(0, 0, 1), CycleID: 101}}
+	for range 2 {
+		if err := repo.UpsertWhoopHealth(ctx, owner, rows, nil); err != nil {
+			t.Fatalf("sync signed WHOOP cycles: %v", err)
+		}
+	}
+	var count int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM recovery_entries WHERE owner_id=$1 AND source='whoop'
+  AND external_id IN ('sync:recovery:-101','sync:recovery:101')`, owner).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Errorf("sync WHOOP cycles -101 and 101 twice: got %d rows, want 2", count)
+	}
+	if err := repo.UpsertWhoopHealth(ctx, owner, []domain.WhoopRecoverySnapshot{{EntryDate: day}}, nil); err == nil {
+		t.Fatal("sync with a missing cycle ID must fail")
+	}
+}

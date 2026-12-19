@@ -19,6 +19,7 @@ import (
 	"fitlog/internal/chatgpt"
 	"fitlog/internal/config"
 	"fitlog/internal/controlcenter"
+	"fitlog/internal/domain"
 	"fitlog/internal/fatsecret"
 	"fitlog/internal/mcpauth"
 	"fitlog/internal/mcpserver"
@@ -261,8 +262,24 @@ func run(parent context.Context) error {
 		motionDone = make(chan struct{})
 		go func() { defer close(motionDone); motion.Run(ctx) }()
 	}
+	// Share the refresh gate with sync and Telegram: WHOOP rotates its refresh token.
+	coachActivities := func(ctx context.Context, window domain.TimeRange) ([]domain.Workout, error) {
+		var workouts []domain.Workout
+		err := whoopGate.Do(ctx, func() error {
+			client, err := whoopProvider.Client(ctx)
+			if err != nil {
+				return err
+			}
+			workouts, err = client.Workouts(ctx, window, 25)
+			return err
+		})
+		return workouts, err
+	}
 	controlCenterAPI := controlcenter.NewHandler(
-		controlCenterRepo, ownerID, cfg.DashboardToken, loc, controlcenter.WithEstimatedTDEE(cfg.NutritionEstimatedTDEE), controlcenter.WithAppleHealth(appleHealth), controlcenter.WithMotionLab(motion),
+		controlCenterRepo, ownerID, cfg.DashboardToken, loc,
+		controlcenter.WithEstimatedTDEE(cfg.NutritionEstimatedTDEE),
+		controlcenter.WithAppleHealth(appleHealth), controlcenter.WithMotionLab(motion),
+		controlcenter.WithCoachSources(fsProvider.FoodEntriesForDay, coachActivities),
 	)
 	httpSrv := &http.Server{
 		Addr:              cfg.HTTPAddr,

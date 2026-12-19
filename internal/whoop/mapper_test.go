@@ -145,6 +145,7 @@ func TestWorkoutDTO_ToDomain(t *testing.T) {
 	out := dto.toDomain()
 	require.Equal(t, 59, out.SportID)
 	require.Equal(t, "Powerlifting", out.SportName, "local map should normalize the API's lowercase name")
+	require.True(t, out.HasStrain)
 	require.Equal(t, 12.6, out.Strain)
 	require.Equal(t, 156.0, out.MaxHR)
 	require.Equal(t, int64(2400000), out.ZoneDurations.Zone2)
